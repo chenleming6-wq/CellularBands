@@ -1,0 +1,10 @@
+.theos/
+packages/
+build/
+artifacts/
+build.log
+*.ipa
+*.tipa
+*.deb
+.DS_Store
+xcuserdata/

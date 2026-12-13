@@ -1,0 +1,207 @@
+name: Build CellularBands IPA
+
+# 没有 Mac 时用 GitHub Actions 的 macOS runner 构建 IPA
+# 官方构建命令：make package FINALPACKAGE=1 PACKAGE_FORMAT=ipa
+
+on:
+  # 手动触发（在 Actions 页面点 Run workflow）
+  workflow_dispatch:
+  # 推送到 main 分支时自动构建
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build:
+    name: Build CellularBands IPA on macOS
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Show environment
+        run: |
+          echo "Runner: $(uname -m)"
+          xcodebuild -version
+          swift --version
+
+      - name: Select Xcode
+        run: |
+          # 固定使用 Xcode 16.4（macos-15 runner 的默认版本）。
+          #
+          # 项目最低部署目标已提升到 iOS 16.0（project.pbxproj 的
+          # IPHONEOS_DEPLOYMENT_TARGET 与 Makefile 的 TARGET 均已改为 16.0），
+          # 因此新版 Xcode 理论上也能构建；这里仍然固定 16.4 是为了构建结果
+          # 可复现，避免 runner 镜像更新后行为突变。
+          XCODE_APP="/Applications/Xcode_16.4.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::warning::Xcode 16.4 not found, falling back to runner default"
+            XCODE_APP="/Applications/Xcode.app"
+          fi
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      # 缓存 Theos，避免每次重新克隆（Theos 仓库较大）
+      - name: Cache Theos
+        id: cache-theos
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/theos
+          key: theos-${{ runner.os }}-${{ hashFiles('Makefile') }}
+          restore-keys: |
+            theos-${{ runner.os }}-
+
+      - name: Install Theos
+        run: |
+          if [ ! -d "$GITHUB_WORKSPACE/theos" ]; then
+            git clone --recursive https://github.com/roothide/theos.git "$GITHUB_WORKSPACE/theos"
+          fi
+          echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
+
+      # Theos 需要 iOS SDK；缺失时从官方仓库拉取
+      - name: Ensure iOS SDK
+        run: |
+          SDK_DIR="$THEOS/sdks"
+          if [ -z "$(ls -A "$SDK_DIR" 2>/dev/null)" ]; then
+            echo "No SDK found, downloading..."
+            git clone --depth 1 https://github.com/theos/sdks.git "$SDK_DIR"
+          fi
+          ls "$SDK_DIR"
+
+      # Theos 在 CI 上需要 ldid 做签名（TrollStore 应用依赖特殊 entitlements）
+      - name: Install ldid
+        run: |
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid
+          fi
+          ldid -v || true
+
+      # 解析 SPM 依赖（ZIPFoundation），预热缓存
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project CellularInfo.xcodeproj \
+            -scheme CellularInfo || true
+
+      # 实际构建：使用项目官方命令
+      # 注意：项目 Makefile 不接受 SCHEME 参数，rootless/roothide 由 THEOS_PACKAGE_SCHEME 控制，
+      # 因此这里直接用 README 里的官方命令。
+      - name: Build CellularBands IPA
+        run: |
+          set -o pipefail
+          make package FINALPACKAGE=1 PACKAGE_FORMAT=ipa 2>&1 | tee build.log
+
+      # 兜底：如果 Theos 打包失败，尝试纯 Xcode 归档导出（需要签名配置，可能不可用）
+      - name: Extract errors
+        if: failure()
+        run: |
+          echo "=== 构建失败，提取错误行 ==="
+          if [ -f build.log ]; then
+            echo "--- 编译器错误（❌ / error: / Swift 诊断）---"
+            # 注意：Theos 驱动 xcodebuild 时，编译错误以 ❌ 开头而不是 error:，
+            # 所以两种格式都要匹配，否则会漏掉真正的失败原因。
+            grep -nE "❌|error:|fatal error:|error generated|is only available in|Command .* failed" build.log \
+              | head -40 || echo "（未匹配到标准错误行）"
+            echo ""
+            echo "--- 日志总行数 ---"
+            wc -l < build.log
+          fi
+
+      - name: Fallback Xcode archive
+        if: failure()
+        run: |
+          echo "=== Theos 打包失败，尝试 Xcode archive 兜底 ==="
+          cat build.log 2>/dev/null | tail -60 || true
+          xcodebuild archive \
+            -project CellularInfo.xcodeproj \
+            -scheme CellularInfo \
+            -configuration Release \
+            -archivePath build/CellularInfo.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO || true
+          if [ -d build/CellularInfo.xcarchive ]; then
+            mkdir -p build/Payload
+            cp -R build/CellularInfo.xcarchive/Products/Applications/CellularInfo.app build/Payload/ 2>/dev/null || true
+            if [ -d build/Payload/CellularInfo.app ]; then
+              cd build && zip -qry CellularInfo-unsigned.ipa Payload
+              echo "已生成未签名 IPA（需自行用 ldid/签名工具签名）"
+            fi
+          fi
+
+      - name: Collect artifacts
+        id: collect
+        run: |
+          mkdir -p artifacts
+          # 注意：项目 Makefile 的 after-package 会把 .ipa 重命名为 .tipa，
+          # 所以两种后缀都要收集。
+          if ls packages/*.tipa >/dev/null 2>&1; then
+            cp packages/*.tipa artifacts/ && echo "found=tipa" >> "$GITHUB_OUTPUT"
+          fi
+          if ls packages/*.ipa >/dev/null 2>&1; then
+            cp packages/*.ipa artifacts/ && echo "found=ipa" >> "$GITHUB_OUTPUT"
+          fi
+          if ls packages/*.deb >/dev/null 2>&1; then
+            cp packages/*.deb artifacts/ && echo "found=deb" >> "$GITHUB_OUTPUT"
+          fi
+          # dSYM（崩溃分析用）
+          if ls -d packages/*.dSYM >/dev/null 2>&1; then
+            cp -R packages/*.dSYM artifacts/ 2>/dev/null || true
+          fi
+          # 兜底产物
+          if ls build/*.ipa >/dev/null 2>&1; then
+            cp build/*.ipa artifacts/ && echo "found=fallback-ipa" >> "$GITHUB_OUTPUT"
+          fi
+          # 构建日志，失败时便于排查
+          cp build.log artifacts/ 2>/dev/null || true
+          echo "=== packages/ ==="
+          ls -lh packages/ 2>/dev/null || echo "（无 packages 目录）"
+          echo "=== artifacts/ ==="
+          ls -lh artifacts/ || echo "（无产物）"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CellularBands-IPA
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Build summary
+        if: always()
+        run: |
+          echo "## 构建结果" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if ls artifacts/*.tipa artifacts/*.ipa >/dev/null 2>&1; then
+            echo "✅ 构建成功" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            ls -lh artifacts/*.tipa artifacts/*.ipa 2>/dev/null >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "下载方式：Actions 页面 → 本次运行 → 底部 **Artifacts** → \`CellularInfo-IPA\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> \`.tipa\` 是项目 Makefile 自动重命名的产物，本质就是 IPA，" >> "$GITHUB_STEP_SUMMARY"
+            echo "> TrollStore 可直接安装；用其他签名工具时改回 \`.ipa\` 后缀即可。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ 未生成安装包" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            if [ -f build.log ]; then
+              echo "### 关键错误行" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              grep -E "❌|error:|fatal error:|error generated|is only available in|Command .* failed" build.log \
+                | head -25 >> "$GITHUB_STEP_SUMMARY" || echo "（未匹配到标准错误行）" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "完整日志：Artifacts → \`CellularInfo-IPA\` 中的 \`build.log\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
