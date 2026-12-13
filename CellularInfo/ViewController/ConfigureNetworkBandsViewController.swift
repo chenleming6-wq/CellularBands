@@ -7,11 +7,36 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     /// 当前实际存在 Band 的网络制式分组
     private var visibleNetworkGroups: [BandRadioAccessTechnology] = []
 
-    /// 顶部「机型 / 网络名称」等信息分组的数量
-    /// 可编辑时一律为 0（完全不展示，收紧界面）；
-    /// 只有卡槽不可编辑（无 SIM 卡 / 未启用）时才展示，用来说明为什么不能改。
+    /// 可编辑时顶部只保留这三类信息，其余（机型、网络制式、信号强度、RSRP 等）全部隐藏：
+    /// - 运营商名称（CarrierName / OperatorName）
+    /// - 当前正在使用的频段（Serving Band）
+    /// - 信噪比（SNR）
+    private static let keptInfoItemIDs: Set<Int> = [
+        CommonItemID.carrierName,
+        CommonItemID.operatorName,
+        CoreTelephonyItemID.band,
+        CoreTelephonyItemID.SNR
+    ]
+
+    /// 顶部信息分组的数量
     private var infoGroupCount: Int {
-        return canEdit ? 0 : configureNetworkBandInfoGroup.count
+        return configureNetworkBandInfoGroup.count
+    }
+
+    /// 按 `keptInfoItemIDs` 过滤信息分组，只留下需要展示的条目
+    /// 没有命中条目的分组直接丢弃，界面不留空行。
+    private func filteredInfoGroups(_ groups: [InfoItemGroup]) -> [InfoItemGroup] {
+        var result: [InfoItemGroup] = []
+
+        for group in groups {
+            let kept = group.items.filter { Self.keptInfoItemIDs.contains($0.id) }
+            guard !kept.isEmpty else {
+                continue
+            }
+            result.append(InfoItemGroup(id: group.id, items: kept))
+        }
+
+        return result
     }
 
     /// 固定的网络分组顺序
@@ -340,13 +365,19 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     /// force = 是否强制刷新数据
     private func reloadData(force: Bool = false) {
 
-        // 获取基本信息
-        // 注意：机型、运营商名称等顶部信息在可编辑状态下**不展示**，以收紧界面；
-        // 只有卡槽不可编辑（无 SIM 卡 / 未启用）时才显示，用来告诉用户为什么不能改。
-        configureNetworkBandInfoGroup = cellularDataController.getConfigureNetworkBandInfoGroup(slotID: slotID)
-        
         // 判断是否允许编辑
         canEdit = cellularDataController.getDeviceSlotEnabled(slotID: slotID)
+
+        // 获取基本信息
+        let allInfoGroups = cellularDataController.getConfigureNetworkBandInfoGroup(slotID: slotID)
+
+        if canEdit {
+            // 可编辑时只保留运营商名称 / 当前使用频段 / 信噪比，收紧界面
+            configureNetworkBandInfoGroup = filteredInfoGroups(allInfoGroups)
+        } else {
+            // 卡槽不可编辑（无 SIM 卡 / 未启用）时全量展示，用来说明为什么不能改
+            configureNetworkBandInfoGroup = allInfoGroups
+        }
         
         if force {
             // 这一次 reload 是完整重新读取 Modem 状态，
@@ -450,8 +481,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
-            // 频段分组数量 + 1（恢复默认），不再有「保存」分组
-            return visibleNetworkGroups.count + 1
+            // 顶部信息分组 + 频段分组数量 + 1（恢复默认），不再有「保存」分组
+            return infoGroupCount + visibleNetworkGroups.count + 1
         } else {
             return infoGroupCount
         }
