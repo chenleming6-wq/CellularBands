@@ -78,9 +78,14 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         return stack
     }()
 
+    /// 网络模式锁定所在的 section（频段分组之后）
+    private var networkModeSectionIndex: Int {
+        return infoGroupCount + visibleNetworkGroups.count
+    }
+
     /// 模式按钮所在的 section（紧挨在「恢复默认设置」上方）
     private var modeSectionIndex: Int {
-        return infoGroupCount + visibleNetworkGroups.count
+        return networkModeSectionIndex + 1
     }
 
     /// 「恢复默认设置」所在的 section（最后一个）
@@ -493,7 +498,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
-            // 顶部信息 + 频段分组 + 模式按钮 + 恢复默认
+            // 顶部信息 + 频段分组 + 网络模式 + 模式按钮 + 恢复默认
             return restoreSectionIndex + 1
         } else {
             return infoGroupCount
@@ -542,11 +547,11 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: 设置Section的HeadView的高度
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         // 选择频段的HeadView高度为40 其余section为系统默认
-        if section >= infoGroupCount && section < modeSectionIndex {
+        if section >= infoGroupCount && section < networkModeSectionIndex {
             return 40
         }
-        // 模式按钮分组没有标题，留一小段间距即可
-        if section == modeSectionIndex {
+        // 网络模式 / 模式按钮分组没有标题，留一小段间距即可
+        if section == networkModeSectionIndex || section == modeSectionIndex {
             return 8
         }
         return UITableView.automaticDimension
@@ -596,6 +601,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             }
 
             return cell
+        } else if indexPath.section == networkModeSectionIndex { // 网络模式锁定行
+            return makeNetworkModeCell()
         } else if indexPath.section == modeSectionIndex { // 模式按钮行（紧挨在恢复默认上方）
             return makeModeButtonCell()
         }
@@ -606,6 +613,67 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         cell.textLabel?.textColor = .systemRed // 文本颜色为红色
         cell.textLabel?.textAlignment = .center // 文本在中间
         return cell
+    }
+
+    /// 网络模式锁定行：自动 / 仅 4G / 仅 5G
+    ///
+    /// 选中后立即写入 Modem 并落盘，之后每次写频段都会按这个值强制重放，
+    /// 不会再出现「锁了 4G 点模式按钮却跳回 5G」。
+    private func makeNetworkModeCell() -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+
+        let control = UISegmentedControl(items: NetworkModeOption.allCases.map { $0.title })
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.selectedSegmentIndex = NetworkModeOption.allCases.firstIndex(of: currentNetworkModeOption()) ?? 0
+        control.addTarget(self, action: #selector(onNetworkModeChanged(_:)), for: .valueChanged)
+        cell.contentView.addSubview(control)
+
+        NSLayoutConstraint.activate([
+            control.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 10),
+            control.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+            control.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            control.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -10),
+            control.heightAnchor.constraint(equalToConstant: 34)
+        ])
+
+        return cell
+    }
+
+    /// 当前生效的网络模式选项
+    /// 优先用 App 内显式锁定的值；没有锁定时按 Modem 当前值推断，仅用于界面展示。
+    private func currentNetworkModeOption() -> NetworkModeOption {
+        if let locked = cellularDataController.getNetworkModeLock(slotID: slotID) {
+            return locked
+        }
+
+        if let raw = cellularDataController.getSlotNetworkModeRaw(slotID: slotID) {
+            if raw.selection.contains("NR") {
+                return .nrOnly
+            }
+            if raw.selection.contains("LTE") {
+                return .lteOnly
+            }
+        }
+
+        return .automatic
+    }
+
+    /// 网络模式分段选择变化：立即写入并落盘
+    @objc private func onNetworkModeChanged(_ sender: UISegmentedControl) {
+        guard NetworkModeOption.allCases.indices.contains(sender.selectedSegmentIndex) else {
+            return
+        }
+
+        let option = NetworkModeOption.allCases[sender.selectedSegmentIndex]
+
+        if cellularDataController.setNetworkModeLock(slotID: slotID, option: option) {
+            showToast(message: "网络模式：\(option.title)")
+        } else {
+            showToast(message: NSLocalizedString("SettingFailed", comment: ""))
+            // 写入失败时把分段选择器恢复到真实状态
+            reloadData(force: true)
+        }
     }
 
     /// 把两个模式按钮装进一个 cell
@@ -890,7 +958,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         // 否则 IPCC 重载后这套组合会被 CommCenter 冲掉。
         BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
 
-        showToast(message: "\(mode.title) 已生效")
+        // 提示里带上当前网络模式，方便确认「锁 4G 后是否仍停在 4G」
+        showToast(message: "\(mode.title) 已生效 · 网络模式：\(currentNetworkModeOption().title)")
         reloadData(force: true)
     }
 

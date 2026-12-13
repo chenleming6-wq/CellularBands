@@ -6556,8 +6556,11 @@ class CellularDataController {
             return nil
         }
 
-        // 先记住当前网络模式，避免写频段后被系统重置
-        let previousMode = getSlotNetworkModeRaw(slotID: slotID)
+        // 先记住当前网络模式，避免写频段后被系统重置。
+        // 优先用用户在本 App 里显式锁定的模式（落盘值），
+        // 没有显式锁定时才退回「读取当前模式」。
+        let previousMode = NetworkModeLockUtils.shared.loadLock(slotID: slotID)
+            ?? getSlotNetworkModeRaw(slotID: slotID)
 
         do {
             let bandInfo = try coreTelephonyController.getSlotBandInfo(context: context)
@@ -6664,8 +6667,10 @@ class CellularDataController {
             return false
         }
 
-        // 先记住当前网络模式，避免写频段后被 CommCenter 重置
-        let previousMode = getSlotNetworkModeRaw(slotID: slotID)
+        // 先记住当前网络模式，避免写频段后被 CommCenter 重置。
+        // 优先用用户显式锁定的模式（落盘值），没有才退回读取。
+        let previousMode = NetworkModeLockUtils.shared.loadLock(slotID: slotID)
+            ?? getSlotNetworkModeRaw(slotID: slotID)
 
         do {
             let bandInfo = try coreTelephonyController.getSlotBandInfo(context: context)
@@ -6696,6 +6701,53 @@ class CellularDataController {
             NSLog("[CellularBands]<BandToggle> write failed for slot %d: %@", slotID, error.localizedDescription)
             return false
         }
+    }
+
+    // MARK: - 网络模式锁定（显式）
+
+    /// 显式锁定网络模式：立即写入 Modem 并落盘
+    ///
+    /// 落盘后，之后每次写频段（勾选 / 全选 / 模式按钮 / 恢复默认）
+    /// 都会按这个值强制重放网络模式，不再依赖「读取当前模式」。
+    ///
+    /// - Returns: 是否写入成功
+    @available(iOS 14.0, *)
+    @discardableResult
+    func setNetworkModeLock(slotID: Int, option: NetworkModeOption) -> Bool {
+        let mode = (selection: option.selection, preferred: option.preferred)
+
+        let success = writeNetworkMode(slotID: slotID, mode: mode)
+        guard success else {
+            return false
+        }
+
+        if option == .automatic {
+            // 「自动」不落盘：之后写频段时退回读取系统当前模式，
+            // 避免覆盖用户在系统设置里自己选的模式。
+            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
+            return true
+        }
+
+        NetworkModeLockUtils.shared.saveLock(slotID: slotID,
+                                             selection: option.selection,
+                                             preferred: option.preferred)
+        replayNetworkMode(slotID: slotID, saved: mode)
+        return true
+    }
+
+    /// 读取当前已锁定的网络模式
+    @available(iOS 14.0, *)
+    func getNetworkModeLock(slotID: Int) -> NetworkModeOption? {
+        guard let saved = NetworkModeLockUtils.shared.loadLock(slotID: slotID) else {
+            return nil
+        }
+        return NetworkModeOption.from(selection: saved.selection)
+    }
+
+    /// 取消网络模式锁定（只清落盘，不改 Modem 当前值）
+    @available(iOS 14.0, *)
+    func clearNetworkModeLock(slotID: Int) {
+        NetworkModeLockUtils.shared.clearLock(slotID: slotID)
     }
 
     // MARK: - 网络模式保持
