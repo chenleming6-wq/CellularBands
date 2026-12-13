@@ -6608,19 +6608,11 @@ class CellularDataController {
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
             // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置
-            if let previousMode,
-               !previousMode.selection.isEmpty,
-               !previousMode.preferred.isEmpty {
-                do {
-                    _ = try coreTelephonyController.setSlotRatSelection(
-                        context: context,
-                        selection: previousMode.selection,
-                        preferred: previousMode.preferred
-                    )
-                    NSLog("[CellularBands]<BandPreset> network mode restored to %@", previousMode.selection)
-                } catch {
-                    NSLog("[CellularBands]<BandPreset> failed to restore network mode: %@", error.localizedDescription)
-                }
+            if let previousMode {
+                _ = writeNetworkMode(slotID: slotID, mode: previousMode)
+                replayNetworkMode(slotID: slotID, saved: previousMode)
+            } else {
+                NSLog("[CellularBands]<NetMode> cannot read current network mode, skip restore")
             }
 
             return appliedBands
@@ -6692,24 +6684,114 @@ class CellularDataController {
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
             // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置
-            if let previousMode,
-               !previousMode.selection.isEmpty,
-               !previousMode.preferred.isEmpty {
-                do {
-                    _ = try coreTelephonyController.setSlotRatSelection(
-                        context: context,
-                        selection: previousMode.selection,
-                        preferred: previousMode.preferred
-                    )
-                } catch {
-                    NSLog("[CellularBands]<BandToggle> failed to restore network mode: %@", error.localizedDescription)
-                }
+            if let previousMode {
+                _ = writeNetworkMode(slotID: slotID, mode: previousMode)
+                replayNetworkMode(slotID: slotID, saved: previousMode)
+            } else {
+                NSLog("[CellularBands]<NetMode> cannot read current network mode, skip restore")
             }
 
             return true
         } catch {
             NSLog("[CellularBands]<BandToggle> write failed for slot %d: %@", slotID, error.localizedDescription)
             return false
+        }
+    }
+
+    // MARK: - 网络模式保持
+
+    /// 把网络模式写回 Modem
+    ///
+    /// 读取走的是 `getRatSelectionMask`（descriptor / mask 通道），
+    /// 所以写入也优先走同一个通道，避免「读的和新写的不是一套」导致写不进去；
+    /// descriptor 通道失败再退回 context 通道。
+    ///
+    /// - Returns: 是否写入成功
+    @available(iOS 14.0, *)
+    @discardableResult
+    private func writeNetworkMode(slotID: Int, mode: (selection: String, preferred: String)) -> Bool {
+        guard !mode.selection.isEmpty else {
+            return false
+        }
+
+        // preferred 为空时用 selection 兜底：
+        // 之前这里要求两个字段都非空才写，preferred 为空就直接跳过了，
+        // 表现就是「锁了 4G 却跳回 5G」。
+        let preferred = mode.preferred.isEmpty ? mode.selection : mode.preferred
+
+        if #available(iOS 15.0, *),
+           let descriptor = coreTelephonyController.getServiceDescriptor(slotID: slotID) {
+            do {
+                _ = try coreTelephonyController.setSlotRatSelection(
+                    descriptor: descriptor,
+                    selection: mode.selection,
+                    preferred: preferred
+                )
+                NSLog("[CellularBands]<NetMode> restored via descriptor: %@ / %@", mode.selection, preferred)
+                return true
+            } catch {
+                NSLog("[CellularBands]<NetMode> descriptor write failed: %@, fallback to context",
+                      error.localizedDescription)
+            }
+        }
+
+        guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
+                ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
+            return false
+        }
+
+        do {
+            _ = try coreTelephonyController.setSlotRatSelection(
+                context: context,
+                selection: mode.selection,
+                preferred: preferred
+            )
+            NSLog("[CellularBands]<NetMode> restored via context: %@ / %@", mode.selection, preferred)
+            return true
+        } catch {
+            NSLog("[CellularBands]<NetMode> context write failed: %@", error.localizedDescription)
+            return false
+        }
+    }
+
+    /// 写完频段后延迟重放网络模式
+    ///
+    /// 写 `fActiveBands` 会让 CommCenter **异步**重新评估网络模式，
+    /// 紧接着写回去的模式很可能被它覆盖掉，所以隔一会儿再确认一次。
+    ///
+    /// 每一轮先读当前模式：已经是我们想要的值就停止后续重放，
+    /// 避免用户在这之后手动改了模式、又被我们改回去。
+    @available(iOS 14.0, *)
+    private func replayNetworkMode(slotID: Int, saved: (selection: String, preferred: String)) {
+        guard !saved.selection.isEmpty else {
+            return
+        }
+        scheduleNetworkModeReplay(slotID: slotID, saved: saved, delays: [0.35, 1.0, 2.0])
+    }
+
+    @available(iOS 14.0, *)
+    private func scheduleNetworkModeReplay(slotID: Int,
+                                           saved: (selection: String, preferred: String),
+                                           delays: [TimeInterval]) {
+        guard let delay = delays.first else {
+            return
+        }
+        let remaining = Array(delays.dropFirst())
+
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else {
+                return
+            }
+
+            if let current = self.getSlotNetworkModeRaw(slotID: slotID),
+               current.selection == saved.selection,
+               current.preferred == saved.preferred {
+                NSLog("[CellularBands]<NetMode> mode already %@, stop replay", saved.selection)
+                return
+            }
+
+            _ = self.writeNetworkMode(slotID: slotID, mode: saved)
+            self.scheduleNetworkModeReplay(slotID: slotID, saved: saved, delays: remaining)
         }
     }
 
