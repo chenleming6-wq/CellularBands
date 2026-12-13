@@ -6655,6 +6655,64 @@ class CellularDataController {
         }
     }
 
+    /// 把界面上勾选的频段原样写入 Modem（用于「点一下复选框立即生效」）
+    ///
+    /// 与 `applyActiveBands` 的区别：这里不做白名单裁剪，调用方给什么就写什么；
+    /// 只覆盖 `fSupportedBands` 里存在的制式，其余制式保持 Modem 原值不动。
+    ///
+    /// 同样会先记住当前网络模式，写完频段后再写回去，
+    /// 避免「锁 4G 时改频段跳回 5G」的老问题复现。
+    ///
+    /// - Returns: 是否写入成功
+    @available(iOS 14.0, *)
+    @discardableResult
+    func applyCustomActiveBands(slotID: Int, activeBands: [String: Set<Int>]) -> Bool {
+        guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
+                ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
+            return false
+        }
+
+        // 先记住当前网络模式，避免写频段后被 CommCenter 重置
+        let previousMode = getSlotNetworkModeRaw(slotID: slotID)
+
+        do {
+            let bandInfo = try coreTelephonyController.getSlotBandInfo(context: context)
+            let supportedDictionary = (bandInfo.fSupportedBands as? [String: Any]) ?? [:]
+
+            // 从 Modem 当前值起步，只覆盖界面能改的制式，避免误删 UI 不认识的 RAT
+            let updatedActiveBands = (bandInfo.fActiveBands.mutableCopy() as? NSMutableDictionary) ?? NSMutableDictionary()
+
+            for (ratKey, values) in activeBands where supportedDictionary[ratKey] != nil {
+                updatedActiveBands[ratKey] = NSMutableArray(array: values.sorted().map {
+                    NSNumber(value: $0)
+                })
+            }
+
+            bandInfo.fActiveBands = updatedActiveBands
+            try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
+
+            // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置
+            if let previousMode,
+               !previousMode.selection.isEmpty,
+               !previousMode.preferred.isEmpty {
+                do {
+                    _ = try coreTelephonyController.setSlotRatSelection(
+                        context: context,
+                        selection: previousMode.selection,
+                        preferred: previousMode.preferred
+                    )
+                } catch {
+                    NSLog("[CellularBands]<BandToggle> failed to restore network mode: %@", error.localizedDescription)
+                }
+            }
+
+            return true
+        } catch {
+            NSLog("[CellularBands]<BandToggle> write failed for slot %d: %@", slotID, error.localizedDescription)
+            return false
+        }
+    }
+
     /// 恢复卡槽的卡的默认频段设置：恢复所有频段
     ///
     /// 所有制式都写回设备支持的全部频段，不做任何限制。

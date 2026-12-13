@@ -6,7 +6,7 @@ import Foundation
 /// 点击后立即写入 Modem 并落盘，不需要二次确认弹窗。
 enum BandPresetMode {
 
-    /// 极速模式：5G 只保留 n1 / n78，4G 只保留 B3
+    /// 极速模式：5G 只保留 n78，4G 只保留 B3
     case speed
 
     /// 兼容模式：5G 只保留 n1 / n78 / n77，4G 只保留 B1 / B3 / B5
@@ -16,7 +16,7 @@ enum BandPresetMode {
     var nrBands: Set<Int> {
         switch self {
         case .speed:
-            return [1, 78]
+            return [78]
         case .compatible:
             return [1, 78, 77]
         }
@@ -46,7 +46,7 @@ enum BandPresetMode {
     var subtitle: String {
         switch self {
         case .speed:
-            return "5G n1 / n78　4G B3"
+            return "5G n78　4G B3"
         case .compatible:
             return "5G n1 / n78 / n77　4G B1 / B3 / B5"
         }

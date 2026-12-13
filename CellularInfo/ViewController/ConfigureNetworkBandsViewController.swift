@@ -7,6 +7,13 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     /// 当前实际存在 Band 的网络制式分组
     private var visibleNetworkGroups: [BandRadioAccessTechnology] = []
 
+    /// 顶部「机型 / 网络名称」等信息分组的数量
+    /// 可编辑时一律为 0（完全不展示，收紧界面）；
+    /// 只有卡槽不可编辑（无 SIM 卡 / 未启用）时才展示，用来说明为什么不能改。
+    private var infoGroupCount: Int {
+        return canEdit ? 0 : configureNetworkBandInfoGroup.count
+    }
+
     /// 固定的网络分组顺序
     /// 只保留 5G (NR) 与 4G (LTE)，其余制式（3G / 2G）不在此界面展示。
     /// 注意：隐藏不等于清空。supportedBands / activeBands 仍会完整读取全部制式，
@@ -78,18 +85,13 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        navigationItem.title = NSLocalizedString("ConfigureNetworkBands", comment: "")
+        navigationItem.title = "蜂窝频段锁"
 
         view.backgroundColor = .systemBackground
 
-        // 右上角的按钮
+        // 右上角只保留刷新按钮。
+        // 勾选复选框后立即生效，不再需要「保存 / 提交」按钮。
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem( // 保存按钮
-                image: UIImage(systemName: "checkmark"),
-                style: .done,
-                target: self,
-                action: #selector(onClickSaveBandsButton)
-            ),
             UIBarButtonItem( // 刷新按钮
                 image: UIImage(systemName: "arrow.clockwise"),
                 style: .plain,
@@ -339,13 +341,12 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     private func reloadData(force: Bool = false) {
 
         // 获取基本信息
+        // 注意：机型、运营商名称等顶部信息在可编辑状态下**不展示**，以收紧界面；
+        // 只有卡槽不可编辑（无 SIM 卡 / 未启用）时才显示，用来告诉用户为什么不能改。
         configureNetworkBandInfoGroup = cellularDataController.getConfigureNetworkBandInfoGroup(slotID: slotID)
         
         // 判断是否允许编辑
         canEdit = cellularDataController.getDeviceSlotEnabled(slotID: slotID)
-        
-        // 设置右上角的保存按钮是否允许点击
-        navigationItem.rightBarButtonItems?[0].isEnabled = canEdit
         
         if force {
             // 这一次 reload 是完整重新读取 Modem 状态，
@@ -449,16 +450,16 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
-            // 基本数据组数量+设置频段的组数量+2(保存+重设)
-            return configureNetworkBandInfoGroup.count + visibleNetworkGroups.count + 2
+            // 频段分组数量 + 1（恢复默认），不再有「保存」分组
+            return visibleNetworkGroups.count + 1
         } else {
-            return configureNetworkBandInfoGroup.count
+            return infoGroupCount
         }
     }
     
     // MARK: - 设置每个分组的Cell数量
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section < configureNetworkBandInfoGroup.count {
+        if section < infoGroupCount {
             return configureNetworkBandInfoGroup[section].items.count
         } else {
             return 1
@@ -468,11 +469,11 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: 设置每一组Section的HeaderView
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
 
-        guard section >= configureNetworkBandInfoGroup.count else {
+        guard section >= infoGroupCount else {
             return nil
         }
 
-        let bandSection = section - configureNetworkBandInfoGroup.count
+        let bandSection = section - infoGroupCount
 
         guard bandSection < visibleNetworkGroups.count else {
             return nil
@@ -498,7 +499,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: 设置Section的HeadView的高度
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         // 选择频段的HeadView高度为40 其余section为系统默认
-        if section >= configureNetworkBandInfoGroup.count && section < (configureNetworkBandInfoGroup.count + visibleNetworkGroups.count) {
+        if section >= infoGroupCount && section < (infoGroupCount + visibleNetworkGroups.count) {
             return 40
         }
         return UITableView.automaticDimension
@@ -511,7 +512,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     
     // MARK: - 设置每个分组的底部标题 可以为分组设置尾部文本，如果没有尾部可以返回 nil
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        return section == configureNetworkBandInfoGroup.count + visibleNetworkGroups.count
+        return section == infoGroupCount + visibleNetworkGroups.count
             ? loadingError?.localizedDescription
             : nil
     }
@@ -519,7 +520,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 构造每个Cell
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
 
-        if indexPath.section < configureNetworkBandInfoGroup.count { // 基本信息组
+        if indexPath.section < infoGroupCount { // 基本信息组（仅在不可编辑时展示）
             let cell = UITableViewCell(style: .default, reuseIdentifier: "Cell")
             // 获取数据
             let item = configureNetworkBandInfoGroup[indexPath.section].items[indexPath.row]
@@ -527,12 +528,12 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             cell.textLabel?.numberOfLines = 0 // 允许换行
             cell.selectionStyle = .none // 取消点击特效
             return cell
-        } else if indexPath.section >= configureNetworkBandInfoGroup.count &&
-                    indexPath.section < (configureNetworkBandInfoGroup.count + visibleNetworkGroups.count) { // 设置频段组
+        } else if indexPath.section >= infoGroupCount &&
+                    indexPath.section < (infoGroupCount + visibleNetworkGroups.count) { // 设置频段组
             // 设置频段的Cell
             let cell = tableView.dequeueReusableCell(withIdentifier: BandSelectionCell.reuseIdentifier, for: indexPath) as! BandSelectionCell
 
-            let group = visibleNetworkGroups[indexPath.section - configureNetworkBandInfoGroup.count]
+            let group = visibleNetworkGroups[indexPath.section - infoGroupCount]
 
             /*
              options = SupportedBands
@@ -548,14 +549,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             }
 
             return cell
-        } else if indexPath.section == (configureNetworkBandInfoGroup.count + visibleNetworkGroups.count) { // 最后一组是保存按钮
-            let cell = UITableViewCell(style: .default, reuseIdentifier: "Cell")
-            cell.textLabel?.text = NSLocalizedString("Save", comment: "")
-            cell.textLabel?.textColor = .systemBlue // 文本颜色为蓝色
-            cell.textLabel?.textAlignment = .center // 文本在中间
-            return cell
         }
-        
+
+        // 最后一组：恢复默认
         let cell = UITableViewCell(style: .default, reuseIdentifier: "Cell")
         cell.textLabel?.text = NSLocalizedString("RestoreDefaultSettings", comment: "")
         cell.textLabel?.textColor = .systemRed // 文本颜色为红色
@@ -566,10 +562,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - Cell的点击事件
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         
-        if indexPath.section == configureNetworkBandInfoGroup.count + visibleNetworkGroups.count { // 保存
-            tableView.deselectRow(at: indexPath, animated: true)
-            onClickSaveBandsButton()
-        } else if indexPath.section == (configureNetworkBandInfoGroup.count + visibleNetworkGroups.count + 1) { // 恢复默认
+        if indexPath.section == infoGroupCount + visibleNetworkGroups.count { // 恢复默认
             tableView.deselectRow(at: indexPath, animated: true)
             restoreDefaultActiveBands()
         }
@@ -608,10 +601,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         activeBands[ratKey] = values
 
-        // 用户已经修改了 ActiveBands
-        hasUnsavedChanges = true
-
-        tableView.reloadData()
+        // 点一下复选框立即生效，不需要再点保存
+        applyImmediately()
     }
     
     /// 全选当前网络制式
@@ -631,9 +622,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             ].insert(band.value)
         }
 
-        hasUnsavedChanges = true
-
-        tableView.reloadData()
+        applyImmediately()
     }
 
     /// 取消当前网络制式的全部 Band
@@ -653,100 +642,38 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             ].remove(band.value)
         }
 
-        hasUnsavedChanges = true
-
-        tableView.reloadData()
+        applyImmediately()
     }
-    
-    /// 点击保存网络频段设置的按钮
-    @objc private func onClickSaveBandsButton() {
-        
-        if SettingsUtils.instance.getShowConfigureNetworkBandsAlert() { // 判断是否弹窗
-            // 设置一个弹窗
-            let alert = UIAlertController(
-                title: NSLocalizedString("Alert", comment: ""),
-                message: NSLocalizedString("SaveActiveBandsWarningMessage", comment: ""),
-                preferredStyle: .alert
-            )
 
-            // 确定按钮 红色
-            let confirmAction = UIAlertAction(title: NSLocalizedString("Confirm", comment: ""), style: .destructive) { _ in
-                // 保存网络频段设置
-                self.saveActiveBands()
-            }
-            
-            // 不再提示 按钮
-            let disableAlertAction = UIAlertAction(title: NSLocalizedString("DontShowAgain", comment: ""), style: .default) { _ in
-                // 设置不再显示提示
-                SettingsUtils.instance.setShowConfigureNetworkBandsAlert(show: false)
-                // 保存网络频段设置
-                self.saveActiveBands()
-            }
-            alert.addAction(disableAlertAction)
+    /// 把当前界面上的勾选状态立即写入 Modem 并落盘
+    ///
+    /// 勾选 / 取消勾选 / 全选 / 取消全选都会走到这里，
+    /// 因此界面上不再需要「保存 / 提交」按钮。
+    private func applyImmediately() {
 
-            // 取消按钮 蓝色
-            let cancelAction = UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel, handler: nil)
-
-            // 添加按钮，iOS 会自动按照规范排列
-            alert.addAction(confirmAction)
-            alert.addAction(cancelAction)
-
-            // 显示弹窗
-            present(alert, animated: true, completion: nil)
-        } else {
-            // 保存网络频段设置
-            self.saveActiveBands()
-        }
-    }
-    
-    /// 设置频段信息
-    private func saveActiveBands() {
-        
-        let bandInfo = originalBandInfo
-        
-        guard let bandInfo else {
+        guard canEdit else {
+            showToast(message: NSLocalizedString("SettingFailed", comment: ""))
             return
         }
-        // 从原始 ActiveBands 开始这样可以保证一些我们 UI 不认识的 RAT或者 SupportedBands 中不存在的内容，不会被意外删除。
-        let updatedActiveBands = (bandInfo.fActiveBands.mutableCopy() as? NSMutableDictionary) ?? NSMutableDictionary()
 
-        /*
-         只处理 SupportedBands 中存在的 RAT。
-         SupportedBands：决定哪些 Band 是我们可以修改的。
-         ActiveBands：决定这些 Band 当前是否启用。
-         */
-        for ratKey in supportedBands.keys {
+        let success = cellularDataController.applyCustomActiveBands(slotID: slotID, activeBands: activeBands)
 
-            let values = activeBands[ratKey, default: []].sorted()
-
-            updatedActiveBands[ratKey] = NSMutableArray(array: values.map {
-                NSNumber(value: $0)
-            })
+        if success {
+            // 勾选本身就是一种锁定状态，需要落盘，
+            // 否则 IPCC 重载后这套组合会被 CommCenter 冲掉。
+            BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: activeBands)
+            hasUnsavedChanges = false
+            tableView.reloadData()
+        } else {
+            showToast(message: NSLocalizedString("SettingFailed", comment: ""))
+            // 写入失败时以 Modem 真实状态为准，把界面回滚
+            reloadData(force: true)
+            return
         }
 
-        // 这里只修改 fActiveBands，fSupportedBands 完全不动。
-        bandInfo.fActiveBands = updatedActiveBands
-
-        do {
-
-            // 提交给Controller层要求更改频段
-            try cellularDataController.setSlotActiveBandInfo(slotID: slotID, bandInfo: bandInfo)
-
-            // 频段锁定只存在于 Modem 运行时状态，IPCC（运营商文件）重新加载后会被
-            // CommCenter 重置为运营商默认值，导致锁定失效。
-            // 因此这里把锁定内容持久化，IPCC 变更后由 BandLockPersistenceUtils 重放。
-            BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: activeBands)
-
-            // 保存完成 此时 UI 状态已经成功写入 Modem，所以不再存在未保存修改。
-            hasUnsavedChanges = false
-            // UI提示
-            sendMessage(message: NSLocalizedString("AlreadySelected", comment: ""))
-            
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { // 延迟刷新 这样UI就不会已选/未选的频段CheckBox闪一下了
-                self.reloadData() // 刷新数据
-            }
-        } catch {
-            UIUtils.showAlert(message: error.localizedDescription, in: self)
+        // 稍后从 Modem 回读一次，确认写入确实生效（同时避免勾选框闪烁）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.reloadData(force: true)
         }
     }
     
