@@ -6582,11 +6582,19 @@ class CellularDataController {
 
                 let values: Set<Int>
                 if let allowed {
-                    values = allowed.intersection(supported)
-                    if values.isEmpty {
-                        NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, writing empty set", ratKey)
+                    if allowed.isEmpty {
+                        // 调用方主动要求关闭该制式（模式按钮对 3G / 2G 的处理）
+                        values = []
+                        NSLog("[CellularBands]<BandPreset> RAT %@ disabled by preset (all bands off)", ratKey)
+                    } else {
+                        values = allowed.intersection(supported)
+                        if values.isEmpty {
+                            // 设备一个目标频段都不支持，同样只能写空
+                            NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, writing empty set", ratKey)
+                        }
                     }
                 } else {
+                    // nil = 不限制，保持设备默认（全部启用），用于「恢复默认」
                     values = supported
                 }
 
@@ -6623,7 +6631,13 @@ class CellularDataController {
 
     /// 应用频段预设模式（极速 / 兼容）
     ///
-    /// 5G / 4G 只保留预设指定的频段，其余制式保持设备默认（全部启用）。
+    /// 严格只保留预设指定的频段：
+    /// - 5G (NR) 只保留预设里的频段
+    /// - 4G (LTE) 只保留预设里的频段
+    /// - 其余制式（3G / 2G 等）**全部关闭**，写入空集合
+    ///
+    /// 这样点击模式按钮后，全网只剩预设里那几个频段，
+    /// 不会出现「3G / 2G 仍然勾选」的情况。
     @available(iOS 14.0, *)
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
         return applyActiveBands(slotID: slotID) { rat in
@@ -6633,7 +6647,10 @@ class CellularDataController {
             case .LTE:
                 return mode.lteBands
             default:
-                return nil
+                // 返回空集合 = 该制式全部关闭。
+                // 注意不能返回 nil：nil 表示「不限制，保持设备默认」，
+                // 那会让 3G / 2G 继续全部启用，与「只保留 6 个频段」的要求不符。
+                return []
             }
         }
     }
