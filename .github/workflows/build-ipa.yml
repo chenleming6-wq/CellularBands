@@ -17,10 +17,9 @@ on:
 jobs:
   build:
     name: Build CellularBands IPA on macOS
-    # macos-15 的 runner 队列经常拥堵（实测连续三次排队 15 分钟后被取消，
-    # 0 个步骤被执行）。macos-14 是另一条队列，通常快得多；
-    # 最低部署目标已是 iOS 16.0，Xcode 版本差异不影响构建结果。
-    runs-on: macos-13
+    # 注意：私有仓库时 macos-14 / macos-15 任务会被 GitHub 秒级取消
+    # （macOS 分钟额度问题），仓库改为公开后恢复正常。
+    runs-on: macos-14
 
     steps:
       - name: Checkout
