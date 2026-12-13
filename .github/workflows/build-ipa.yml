@@ -17,9 +17,14 @@ on:
 jobs:
   build:
     name: Build CellularBands IPA on macOS
-    # 注意：私有仓库时 macos-14 / macos-15 任务会被 GitHub 秒级取消
-    # （macOS 分钟额度问题），仓库改为公开后恢复正常。
-    runs-on: macos-14
+    # 实测：macos-14 / macos-15 的任务会被 GitHub 秒级取消（0 步骤执行），
+    # macos-13 可以正常进入队列。这里用矩阵同时投递到两个镜像池，
+    # 哪个先拿到 runner 就用哪个的结果。
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-13, macos-26]
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout
@@ -172,7 +177,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CellularBands-IPA
+          name: CellularBands-IPA-${{ matrix.runner }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
