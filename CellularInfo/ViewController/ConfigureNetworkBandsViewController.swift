@@ -7,13 +7,12 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     /// 当前实际存在 Band 的网络制式分组
     private var visibleNetworkGroups: [BandRadioAccessTechnology] = []
 
-    /// 可编辑时顶部只保留这三类信息，其余（机型、网络制式、信号强度、RSRP 等）全部隐藏：
-    /// - 运营商名称（CarrierName / OperatorName）
+    /// 可编辑时顶部只保留这三类信息，其余（机型、网络名称、网络制式、信号强度、RSRP 等）全部隐藏：
+    /// - 运营商名称（CarrierName）
     /// - 当前正在使用的频段（Serving Band）
     /// - 信噪比（SNR）
     private static let keptInfoItemIDs: Set<Int> = [
         CommonItemID.carrierName,
-        CommonItemID.operatorName,
         CoreTelephonyItemID.band,
         CoreTelephonyItemID.SNR
     ]
@@ -66,6 +65,27 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     private let compatibleModeButton = UIButton(type: .system)
     private var modeButtons: [UIButton] {
         return [speedModeButton, compatibleModeButton]
+    }
+
+    /// 两个模式按钮的横向容器
+    /// 它不再固定在页面顶部，而是放进表格里「恢复默认设置」的上方。
+    private lazy var modeButtonStack: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [speedModeButton, compatibleModeButton])
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    /// 模式按钮所在的 section（紧挨在「恢复默认设置」上方）
+    private var modeSectionIndex: Int {
+        return infoGroupCount + visibleNetworkGroups.count
+    }
+
+    /// 「恢复默认设置」所在的 section（最后一个）
+    private var restoreSectionIndex: Int {
+        return modeSectionIndex + 1
     }
     
     private var tableView = UITableView()
@@ -202,13 +222,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         view.addSubview(topContainerView)
 
-        // 模式按钮容器
-        let modeButtonStack = UIStackView(arrangedSubviews: [speedModeButton, compatibleModeButton])
-        modeButtonStack.axis = .horizontal
-        modeButtonStack.distribution = .fillEqually
-        modeButtonStack.spacing = 12
-        modeButtonStack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(modeButtonStack)
+        // 模式按钮容器不在这里加入视图，
+        // 它会在表格的「恢复默认设置」上方那一行里被挂到 cell 上。
+        _ = modeButtonStack
 
         configureModeButton(speedModeButton, mode: .speed, action: #selector(onClickSpeedMode))
         configureModeButton(compatibleModeButton, mode: .compatible, action: #selector(onClickCompatibleMode))
@@ -266,12 +282,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             segmentedSeparator.bottomAnchor.constraint(equalTo: topContainerView.bottomAnchor),
             segmentedSeparator.heightAnchor.constraint(equalToConstant: 0.5),
 
-            modeButtonStack.topAnchor.constraint(equalTo: topContainerView.bottomAnchor, constant: 12),
-            modeButtonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            modeButtonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            modeButtonStack.heightAnchor.constraint(equalToConstant: 72),
-
-            tableView.topAnchor.constraint(equalTo: modeButtonStack.bottomAnchor, constant: 12),
+            // 模式按钮已经移进表格，表格直接贴着卡槽选择器
+            tableView.topAnchor.constraint(equalTo: topContainerView.bottomAnchor),
             tableView.leftAnchor.constraint(equalTo: view.leftAnchor),
             tableView.rightAnchor.constraint(equalTo: view.rightAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -481,8 +493,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
-            // 顶部信息分组 + 频段分组数量 + 1（恢复默认），不再有「保存」分组
-            return infoGroupCount + visibleNetworkGroups.count + 1
+            // 顶部信息 + 频段分组 + 模式按钮 + 恢复默认
+            return restoreSectionIndex + 1
         } else {
             return infoGroupCount
         }
@@ -530,8 +542,12 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: 设置Section的HeadView的高度
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         // 选择频段的HeadView高度为40 其余section为系统默认
-        if section >= infoGroupCount && section < (infoGroupCount + visibleNetworkGroups.count) {
+        if section >= infoGroupCount && section < modeSectionIndex {
             return 40
+        }
+        // 模式按钮分组没有标题，留一小段间距即可
+        if section == modeSectionIndex {
+            return 8
         }
         return UITableView.automaticDimension
     }
@@ -543,7 +559,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     
     // MARK: - 设置每个分组的底部标题 可以为分组设置尾部文本，如果没有尾部可以返回 nil
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        return section == infoGroupCount + visibleNetworkGroups.count
+        return section == restoreSectionIndex
             ? loadingError?.localizedDescription
             : nil
     }
@@ -580,6 +596,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             }
 
             return cell
+        } else if indexPath.section == modeSectionIndex { // 模式按钮行（紧挨在恢复默认上方）
+            return makeModeButtonCell()
         }
 
         // 最后一组：恢复默认
@@ -589,11 +607,33 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         cell.textLabel?.textAlignment = .center // 文本在中间
         return cell
     }
+
+    /// 把两个模式按钮装进一个 cell
+    /// 每次都新建 cell，并把按钮容器重新挂到新 cell 上，
+    /// 避免复用时约束残留。
+    private func makeModeButtonCell() -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        cell.backgroundColor = .clear
+
+        modeButtonStack.removeFromSuperview()
+        cell.contentView.addSubview(modeButtonStack)
+
+        NSLayoutConstraint.activate([
+            modeButtonStack.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 10),
+            modeButtonStack.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+            modeButtonStack.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            modeButtonStack.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -10),
+            modeButtonStack.heightAnchor.constraint(equalToConstant: 72)
+        ])
+
+        return cell
+    }
     
     // MARK: - Cell的点击事件
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         
-        if indexPath.section == infoGroupCount + visibleNetworkGroups.count { // 恢复默认
+        if indexPath.section == restoreSectionIndex { // 恢复默认
             tableView.deselectRow(at: indexPath, animated: true)
             restoreDefaultActiveBands()
         }
