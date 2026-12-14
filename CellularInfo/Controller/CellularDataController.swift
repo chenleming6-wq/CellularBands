@@ -6721,13 +6721,6 @@ class CellularDataController {
             return false
         }
 
-        if option == .automatic {
-            // 「自动」不落盘：之后写频段时退回读取系统当前模式，
-            // 避免覆盖用户在系统设置里自己选的模式。
-            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
-            return true
-        }
-
         NetworkModeLockUtils.shared.saveLock(slotID: slotID,
                                              selection: option.selection,
                                              preferred: option.preferred)
@@ -6736,12 +6729,22 @@ class CellularDataController {
     }
 
     /// 读取当前已锁定的网络模式
+    ///
+    /// 落盘值如果是旧版本留下的「自动」，这里认不出来，
+    /// 会顺手清掉这条无效锁定，避免界面状态和实际不一致。
     @available(iOS 14.0, *)
     func getNetworkModeLock(slotID: Int) -> NetworkModeOption? {
         guard let saved = NetworkModeLockUtils.shared.loadLock(slotID: slotID) else {
             return nil
         }
-        return NetworkModeOption.from(selection: saved.selection)
+
+        guard let option = NetworkModeOption.from(selection: saved.selection) else {
+            NSLog("[CellularBands]<NetMode> dropping unrecognized lock: %@", saved.selection)
+            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
+            return nil
+        }
+
+        return option
     }
 
     /// 取消网络模式锁定（只清落盘，不改 Modem 当前值）

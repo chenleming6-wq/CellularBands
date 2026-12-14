@@ -8,10 +8,10 @@ import Foundation
 ///
 /// 现在改成由 App **显式**记住用户要锁的模式，
 /// 每次写完频段都按这个值强制重放，不再依赖读取。
+///
+/// 只提供「仅 4G / 仅 5G」两个选项，不提供「自动」：
+/// 用户需要的就是确定地停在某个制式上。
 enum NetworkModeOption: CaseIterable, Equatable {
-
-    /// 不锁定，跟随系统（自动）
-    case automatic
 
     /// 只停留在 4G (LTE)
     case lteOnly
@@ -22,8 +22,6 @@ enum NetworkModeOption: CaseIterable, Equatable {
     /// 写入 Modem 用的 selection 常量
     var selection: String {
         switch self {
-        case .automatic:
-            return "kCTRegistrationRATSelectionAutomatic"
         case .lteOnly:
             return "kCTRegistrationRATSelectionLTE"
         case .nrOnly:
@@ -39,8 +37,6 @@ enum NetworkModeOption: CaseIterable, Equatable {
     /// 界面上显示的文字
     var title: String {
         switch self {
-        case .automatic:
-            return "自动"
         case .lteOnly:
             return "仅 4G"
         case .nrOnly:
@@ -49,10 +45,9 @@ enum NetworkModeOption: CaseIterable, Equatable {
     }
 
     /// 根据持久化的 selection 常量反查选项
+    /// - Returns: 认不出来（比如旧版本留下的「自动」）时返回 nil，表示当前没有有效锁定
     static func from(selection: String) -> NetworkModeOption? {
         switch selection {
-        case NetworkModeOption.automatic.selection:
-            return .automatic
         case NetworkModeOption.lteOnly.selection:
             return .lteOnly
         case NetworkModeOption.nrOnly.selection:

@@ -122,7 +122,10 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
     /// 当前操作的 SIM Slot
     private var slotID = 1
-    
+
+    /// 实际检测到有卡的卡槽（未插卡的卡槽不显示）
+    private var availableSlots: [Int] = []
+
     private var slotSegmentedControl: UISegmentedControl!
     private var topContainerView: UIView!
     private var segmentedSeparator: UIView!
@@ -135,20 +138,23 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         view.backgroundColor = .systemBackground
 
-        // 右上角只保留刷新按钮。
-        // 勾选复选框后立即生效，不再需要「保存 / 提交」按钮。
-        // 右上角：刷新按钮 + 恢复默认按钮（同等小按钮并排）。
-        // 「恢复默认」原先是表格最后一行的大按钮，现改为导航栏按钮。
+        // 右上角：刷新 + 版本说明 + 恢复默认，三个同款图标按钮。
         // 注意 rightBarButtonItems 的第 0 项是最靠右的那个，
-        // 所以刷新在最右、恢复默认紧挨在它左边。
+        // 所以顺序是：刷新（最右）→ 版本说明 → 恢复默认（最左）。
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem( // 刷新按钮
+            UIBarButtonItem( // 状态刷新按钮
                 image: UIImage(systemName: "arrow.clockwise"),
                 style: .plain,
                 target: self,
                 action: #selector(onClickRefreshData)
             ),
-            UIBarButtonItem( // 恢复默认按钮（与刷新同为图标按钮）
+            UIBarButtonItem( // 版本说明按钮（紧挨着刷新）
+                image: UIImage(systemName: "info.circle"),
+                style: .plain,
+                target: self,
+                action: #selector(onClickVersionInfo)
+            ),
+            UIBarButtonItem( // 恢复默认按钮
                 image: UIImage(systemName: "arrow.counterclockwise"),
                 style: .plain,
                 target: self,
@@ -156,8 +162,19 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             )
         ]
 
-        // 图标按钮没有文字，给无障碍读屏补一个名字
-        navigationItem.rightBarButtonItems?[1].accessibilityLabel = NSLocalizedString("RestoreDefaultSettings", comment: "")
+        // 图标按钮没有文字，给无障碍读屏补名字
+        navigationItem.rightBarButtonItems?[0].accessibilityLabel = "状态刷新"
+        navigationItem.rightBarButtonItems?[1].accessibilityLabel = "版本说明"
+        navigationItem.rightBarButtonItems?[2].accessibilityLabel = NSLocalizedString("RestoreDefaultSettings", comment: "")
+
+        // 左上角：卡槽重命名
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: "pencil"),
+            style: .plain,
+            target: self,
+            action: #selector(onClickRenameSlot)
+        )
+        navigationItem.leftBarButtonItem?.accessibilityLabel = "重命名卡槽"
 
         // iOS 15 之后的版本使用新的UITableView样式
         if #available(iOS 15.0, *) {
@@ -175,21 +192,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
 
-        // 给选择器设置内容
-        var selectItems: [String] = []
-        // 获取设备卡槽数量
-        let slotCount = cellularDataController.getSlotCount()
-        // Wi-Fi版iPad和iPod Touch和模拟器这些设备就不添加卡槽信息，因为没有基带
-        if slotCount > 0 {
-            for i in 1...slotCount { // 判断是单卡槽机器还是双卡槽机器
-                selectItems.append(String.localizedStringWithFormat(NSLocalizedString("SlotNumber", comment: ""), i))
-            }
-        }
-        
-        /// 创建分组选择器
-        slotSegmentedControl = UISegmentedControl(items: selectItems)
-        
-        slotSegmentedControl.selectedSegmentIndex = 0
+        /// 创建分组选择器（内容由 refreshAvailableSlots 填充）
+        slotSegmentedControl = UISegmentedControl(items: [])
+
         slotSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
         // 设置切换的事件
         slotSegmentedControl.addTarget(
@@ -197,21 +202,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             action: #selector(onSegmentChanged(_:)),
             for: .valueChanged
         )
-        
-        // 额外判断下双卡设备卡槽1未启用卡槽2启用的情况
-        if slotCount > 1 {
-            // 如果卡槽1未启用，卡槽2启用，则切换到卡槽2 否则还是保留在卡槽1
-            if !cellularDataController.getDeviceSlotEnabled(slotID: 1) && cellularDataController.getDeviceSlotEnabled(slotID: 2) {
-                slotID = 2
-                slotSegmentedControl.selectedSegmentIndex = slotID - 1
-            } else if cellularDataController.getDeviceSlotEnabled(slotID: 1) && cellularDataController.getDeviceSlotEnabled(slotID: 2) {
-                // 如果卡1 卡2都启用了，则切换到首选流量卡的卡槽
-                if cellularDataController.getDataPreferredSlotID() > 0 { // 防止无权限的情况
-                    slotID = cellularDataController.getDataPreferredSlotID()
-                    slotSegmentedControl.selectedSegmentIndex = slotID - 1
-                }
-            }
-        }
+
+        // 只显示检测到有卡的卡槽，并选中默认卡槽
+        refreshAvailableSlots()
         
         // 顶部选择器的容器View
         topContainerView = UIView()
@@ -304,6 +297,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         ])
         
         // 精简版只有这一个页面，不再显示进入提示弹窗
+
+        // 右下角浮动的更新日志按钮
+        setupChangelogButton()
 
         // 注册监听器 当CoreTelephony数据刷新时更新数据
         NotificationCenter.default.addObserver(
@@ -414,14 +410,230 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
     /// 切换卡槽信息
     @objc private func onSegmentChanged(_ sender: UISegmentedControl) {
-        slotID = sender.selectedSegmentIndex + 1
+        // 分段下标 -> 实际卡槽号（只显示检测到有卡的卡槽，两者不是 1:1）
+        guard availableSlots.indices.contains(sender.selectedSegmentIndex) else {
+            return
+        }
+        slotID = availableSlots[sender.selectedSegmentIndex]
         // 切换 SIM Slot 时，必须重新读取对应 Slot 的数据。
         reloadData(force: true)
+    }
+
+    // MARK: - 卡槽
+
+    /// 只保留检测到有卡的卡槽
+    ///
+    /// 没插卡的卡槽不显示；一张卡都没检测到时退回卡槽 1，
+    /// 这样界面仍然能显示「无 SIM 卡」的提示，而不是一片空白。
+    private func refreshAvailableSlots() {
+        let slotCount = cellularDataController.getSlotCount()
+
+        var detected: [Int] = []
+        if slotCount > 0 {
+            for i in 1...slotCount where cellularDataController.getDeviceSlotEnabled(slotID: i) {
+                detected.append(i)
+            }
+        }
+        if detected.isEmpty {
+            detected = [1]
+        }
+
+        if detected != availableSlots {
+            availableSlots = detected
+            slotSegmentedControl.removeAllSegments()
+            for (index, slot) in availableSlots.enumerated() {
+                slotSegmentedControl.insertSegment(withTitle: slotTitle(for: slot), at: index, animated: false)
+            }
+        } else {
+            // 卡槽集合没变，但名称可能被改过
+            for (index, slot) in availableSlots.enumerated() {
+                slotSegmentedControl.setTitle(slotTitle(for: slot), forSegmentAt: index)
+            }
+        }
+
+        if !availableSlots.contains(slotID) {
+            let preferred = cellularDataController.getDataPreferredSlotID()
+            slotID = availableSlots.contains(preferred) ? preferred : availableSlots[0]
+        }
+        slotSegmentedControl.selectedSegmentIndex = availableSlots.firstIndex(of: slotID) ?? 0
+    }
+
+    /// 卡槽显示名：自定义名称优先，否则用默认的「卡 N」
+    private func slotTitle(for slotID: Int) -> String {
+        if let custom = SlotNameUtils.shared.name(for: slotID) {
+            return custom
+        }
+        return String.localizedStringWithFormat(NSLocalizedString("SlotNumber", comment: ""), slotID)
+    }
+
+    /// 左上角铅笔按钮：给当前卡槽改名
+    @objc private func onClickRenameSlot() {
+        let alert = UIAlertController(
+            title: "卡槽名称",
+            message: "当前卡槽：\(slotTitle(for: slotID))",
+            preferredStyle: .alert
+        )
+
+        alert.addTextField { [weak self] textField in
+            guard let self else {
+                return
+            }
+            textField.text = SlotNameUtils.shared.name(for: self.slotID)
+            textField.placeholder = self.slotTitle(for: self.slotID)
+            textField.clearButtonMode = .whileEditing
+        }
+
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Confirm", comment: ""), style: .default) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // 留空等于恢复默认的「卡 N」
+            SlotNameUtils.shared.setName(text, for: self.slotID)
+            self.refreshAvailableSlots()
+        })
+
+        present(alert, animated: true)
+    }
+
+    // MARK: - 版本说明 / 更新日志
+
+    /// 版本说明固定文案
+    private static let versionNote = "BY 陈乐明设计开发内部使用"
+
+    /// 导航栏 info 按钮：弹出固定文案
+    @objc private func onClickVersionInfo() {
+        let alert = UIAlertController(title: "版本说明", message: Self.versionNote, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Confirm", comment: ""), style: .default))
+        present(alert, animated: true)
+    }
+
+    /// 更新日志固定内容
+    private static let changelogText = """
+    v1.1.2
+    • 极速模式 / 兼容模式，一键生效
+    • 频段勾选立即生效，无需保存
+    • 网络模式锁定（仅 4G / 仅 5G），写频段后自动保持
+    • 卡槽支持自定义名称，未插卡的卡槽自动隐藏
+    • 恢复默认 / 状态刷新 / 版本说明 按钮
+    • 前台定时巡检，防止系统把网络模式改回去
+    """
+
+    /// 右下角浮动按钮
+    private let changelogButton = UIButton(type: .system)
+
+    /// 浮动更新日志卡片（未展开时为 nil）
+    private var changelogCard: UIView?
+
+    /// 安装右下角浮动按钮
+    private func setupChangelogButton() {
+        changelogButton.setImage(UIImage(systemName: "list.bullet.rectangle"), for: .normal)
+        changelogButton.tintColor = .white
+        changelogButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.92)
+        changelogButton.layer.cornerRadius = 24
+        changelogButton.layer.shadowColor = UIColor.black.cgColor
+        changelogButton.layer.shadowOpacity = 0.25
+        changelogButton.layer.shadowRadius = 6
+        changelogButton.layer.shadowOffset = CGSize(width: 0, height: 3)
+        changelogButton.translatesAutoresizingMaskIntoConstraints = false
+        changelogButton.accessibilityLabel = "更新日志"
+        changelogButton.addTarget(self, action: #selector(onClickChangelog), for: .touchUpInside)
+
+        view.addSubview(changelogButton)
+
+        NSLayoutConstraint.activate([
+            changelogButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            changelogButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+            changelogButton.widthAnchor.constraint(equalToConstant: 48),
+            changelogButton.heightAnchor.constraint(equalToConstant: 48)
+        ])
+    }
+
+    /// 点击浮动按钮：展开 / 收起更新日志
+    @objc private func onClickChangelog() {
+        if changelogCard != nil {
+            dismissChangelog()
+        } else {
+            showChangelog()
+        }
+    }
+
+    @objc private func onClickCloseChangelog() {
+        dismissChangelog()
+    }
+
+    private func showChangelog() {
+        dismissChangelog()
+
+        let card = UIView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.98)
+        card.layer.cornerRadius = 16
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.3
+        card.layer.shadowRadius = 12
+        card.layer.shadowOffset = CGSize(width: 0, height: 6)
+
+        let title = UILabel()
+        title.text = "更新日志"
+        title.font = .systemFont(ofSize: 16, weight: .semibold)
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let close = UIButton(type: .system)
+        close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        close.tintColor = .secondaryLabel
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.accessibilityLabel = "关闭"
+        close.addTarget(self, action: #selector(onClickCloseChangelog), for: .touchUpInside)
+
+        let textView = UITextView()
+        textView.isEditable = false
+        textView.isSelectable = false
+        textView.backgroundColor = .clear
+        textView.font = .systemFont(ofSize: 13)
+        textView.text = Self.changelogText
+        textView.translatesAutoresizingMaskIntoConstraints = false
+
+        card.addSubview(title)
+        card.addSubview(close)
+        card.addSubview(textView)
+        view.addSubview(card)
+
+        NSLayoutConstraint.activate([
+            card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            card.bottomAnchor.constraint(equalTo: changelogButton.topAnchor, constant: -12),
+            card.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.82),
+            card.heightAnchor.constraint(lessThanOrEqualToConstant: 320),
+
+            title.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+
+            close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            close.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            close.widthAnchor.constraint(equalToConstant: 28),
+            close.heightAnchor.constraint(equalToConstant: 28),
+
+            textView.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            textView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            textView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            textView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
+        ])
+
+        changelogCard = card
+    }
+
+    private func dismissChangelog() {
+        changelogCard?.removeFromSuperview()
+        changelogCard = nil
     }
 
     /// 刷新数据
     /// force = 是否强制刷新数据
     private func reloadData(force: Bool = false) {
+
+        // 先重新检测哪些卡槽有卡（插拔卡后能自动反映）
+        refreshAvailableSlots()
 
         // 判断是否允许编辑
         canEdit = cellularDataController.getDeviceSlotEnabled(slotID: slotID)
@@ -650,7 +862,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         return makeModeButtonCell()
     }
 
-    /// 网络模式锁定行：自动 / 仅 4G / 仅 5G
+    /// 网络模式锁定行：仅 4G / 仅 5G
     ///
     /// 选中后立即写入 Modem 并落盘，之后每次写频段都会按这个值强制重放，
     /// 不会再出现「锁了 4G 点模式按钮却跳回 5G」。
@@ -660,7 +872,13 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         let control = UISegmentedControl(items: NetworkModeOption.allCases.map { $0.title })
         control.translatesAutoresizingMaskIntoConstraints = false
-        control.selectedSegmentIndex = NetworkModeOption.allCases.firstIndex(of: currentNetworkModeOption()) ?? 0
+        // 没有有效锁定时不高亮任何一段，避免显示出一个并不存在的状态
+        if let current = currentNetworkModeOption(),
+           let index = NetworkModeOption.allCases.firstIndex(of: current) {
+            control.selectedSegmentIndex = index
+        } else {
+            control.selectedSegmentIndex = UISegmentedControl.noSegment
+        }
         control.addTarget(self, action: #selector(onNetworkModeChanged(_:)), for: .valueChanged)
         cell.contentView.addSubview(control)
 
@@ -677,7 +895,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
     /// 当前生效的网络模式选项
     /// 优先用 App 内显式锁定的值；没有锁定时按 Modem 当前值推断，仅用于界面展示。
-    private func currentNetworkModeOption() -> NetworkModeOption {
+    /// - Returns: nil 表示当前没有可识别出的锁定状态
+    private func currentNetworkModeOption() -> NetworkModeOption? {
         if let locked = cellularDataController.getNetworkModeLock(slotID: slotID) {
             return locked
         }
@@ -691,7 +910,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             }
         }
 
-        return .automatic
+        return nil
     }
 
     /// 网络模式分段选择变化：立即写入并落盘
@@ -996,7 +1215,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
 
         // 提示里带上当前网络模式，方便确认「锁 4G 后是否仍停在 4G」
-        showToast(message: "\(mode.title) 已生效 · 网络模式：\(currentNetworkModeOption().title)")
+        let modeText = currentNetworkModeOption()?.title ?? "未锁定"
+        showToast(message: "\(mode.title) 已生效 · 网络模式：\(modeText)")
         reloadData(force: true)
     }
 
