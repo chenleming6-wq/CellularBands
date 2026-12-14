@@ -148,13 +148,16 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
                 target: self,
                 action: #selector(onClickRefreshData)
             ),
-            UIBarButtonItem( // 恢复默认按钮
-                title: NSLocalizedString("RestoreDefaultSettings", comment: ""),
+            UIBarButtonItem( // 恢复默认按钮（与刷新同为图标按钮）
+                image: UIImage(systemName: "arrow.counterclockwise"),
                 style: .plain,
                 target: self,
                 action: #selector(onClickRestoreDefault)
             )
         ]
+
+        // 图标按钮没有文字，给无障碍读屏补一个名字
+        navigationItem.rightBarButtonItems?[1].accessibilityLabel = NSLocalizedString("RestoreDefaultSettings", comment: "")
 
         // iOS 15 之后的版本使用新的UITableView样式
         if #available(iOS 15.0, *) {
