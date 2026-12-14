@@ -117,10 +117,13 @@ jobs:
           VERSION="1.1.${GITHUB_RUN_NUMBER}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           sed -i '' "s/^BUILD_VERSION = .*/BUILD_VERSION = \"$VERSION\"/" Makefile
+          # Theos 打 ipa/deb 时用的是 control 里的 Version，这一处不改包名就还是旧的
+          sed -i '' "s/^Version: .*/Version: $VERSION/" control
           sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = $VERSION;/g" CellularInfo.xcodeproj/project.pbxproj
           sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" CellularInfo.xcodeproj/project.pbxproj
           echo "auto version -> $VERSION (build ${GITHUB_RUN_NUMBER})"
           grep -n "^BUILD_VERSION" Makefile
+          grep -n "^Version:" control
           grep -m2 "MARKETING_VERSION" CellularInfo.xcodeproj/project.pbxproj
 
       # 解析 SPM 依赖（ZIPFoundation），预热缓存
