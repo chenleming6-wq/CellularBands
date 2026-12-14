@@ -17,14 +17,15 @@ on:
 jobs:
   build:
     name: Build CellularBands IPA on macOS
-    # 只投 macos-26：
-    # - macos-13 的镜像池已经拿不到 runner 了（排队几十小时都不动），
-    #   白占一个并发名额，还会把整个队列拖住；
-    # - iOS 26 SDK 只有 macos-26 上的 Xcode 26 才有。
+    # 矩阵同时投两个镜像池，哪个先拿到 runner 就先用哪个的产物：
+    # - macos-26：iOS 26 SDK，首选；
+    # - macos-15：备用。macos-26 镜像池高峰期排队 15 分钟会被 GitHub 直接取消
+    #   （job cancelled、runner_name 为空），这时只能靠备用镜像出货。
+    # - macos-13：已停用 —— 该镜像池早就拿不到 runner，只会白占并发名额。
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26]
+        runner: [macos-26, macos-15]
     runs-on: ${{ matrix.runner }}
 
     steps:
