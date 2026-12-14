@@ -49,7 +49,14 @@ before-package::
 	fi
 	@echo -e "\033[32mRemoving _CodeSignature folder..."
 	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/_CodeSignature
-	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/TrollSIMSwitcherWidgetExtension.appex/_CodeSignature
+	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex/_CodeSignature
+	@echo -e "\033[32mSigning widget extension with ldid (ad-hoc)..."
+	@if [ -d "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" ]; then \
+		ldid -S "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" || \
+		echo -e "\033[31mWidget extension signing failed, continue anyway.\033[0m"; \
+	else \
+		echo -e "\033[31mWidget extension not found in PlugIns.\033[0m"; \
+	fi
 #	@echo -e "\033[32mRemoving Frameworks folder..."
 #	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/Frameworks
 #	@echo -e "\033[32mCopy RootHelper to package..."

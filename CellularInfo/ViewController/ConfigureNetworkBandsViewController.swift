@@ -519,7 +519,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 版本说明
 
     /// 版本说明固定文案
-    private static let versionNote = "BY 陈乐明设计开发内部使用"
+    private static let versionNote = "陈乐明开发设计🤣仅供娱乐"
 
     /// 导航栏 info 按钮：弹出固定文案
     @objc private func onClickVersionInfo() {
@@ -1117,6 +1117,19 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         // 提示里带上当前网络模式，方便确认「锁 4G 后是否仍停在 4G」
         let modeText = currentNetworkModeOption()?.title ?? "未锁定"
         showToast(message: "\(mode.title) 已生效 · 网络模式：\(modeText)")
+        reloadData(force: true)
+    }
+
+    /// 执行小组件动作并给出提示
+    ///
+    /// 由 SceneDelegate 在点击小组件后调用（冷启动与热启动都会走到这里）。
+    /// 动作本身在 `WidgetActionHandler` 里对所有有卡的卡槽统一执行。
+    func handleWidgetAction(identifier: String) {
+        guard let result = WidgetActionHandler.shared.handle(identifier: identifier) else {
+            return
+        }
+
+        showToast(message: result.message)
         reloadData(force: true)
     }
 

@@ -12,7 +12,34 @@
 		177DCED82F8D408F00367A4D /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 177DCED72F8D408F00367A4D /* ZIPFoundation */; };
 		17D3FC1F2F8950CD00F433F0 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 17D3FC1E2F8950CD00F433F0 /* ZIPFoundation */; };
 		17D90D462F6A2D0400976023 /* CoreHaptics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17D90D452F6A2D0400976023 /* CoreHaptics.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
+		17CB10042F90000100AABB04 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17CB10022F90000100AABB02 /* WidgetKit.framework */; };
+		17CB10052F90000100AABB05 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17CB10032F90000100AABB03 /* SwiftUI.framework */; };
+		17CB10062F90000100AABB06 /* CellularBandsWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 17CB10012F90000100AABB01 /* CellularBandsWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		17CB10072F90000100AABB07 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 17CE03B12F29818900124D88 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 17CB100B2F90000100AABB0B;
+			remoteInfo = CellularBandsWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		17CB10082F90000100AABB08 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				17CB10062F90000100AABB06 /* CellularBandsWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		170D074E2F7FF45F0086B233 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
@@ -21,6 +48,9 @@
 		174FCD862F757E8B0030C946 /* CryptoKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CryptoKit.framework; path = System/Library/Frameworks/CryptoKit.framework; sourceTree = SDKROOT; };
 		17CE03B92F29818900124D88 /* CellularInfo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CellularInfo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		17D90D452F6A2D0400976023 /* CoreHaptics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreHaptics.framework; path = System/Library/Frameworks/CoreHaptics.framework; sourceTree = SDKROOT; };
+		17CB10012F90000100AABB01 /* CellularBandsWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CellularBandsWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		17CB10022F90000100AABB02 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		17CB10032F90000100AABB03 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -44,6 +74,13 @@
 			);
 			target = 17CE03B82F29818900124D88 /* CellularInfo */;
 		};
+		17CB100A2F90000100AABB0A /* Exceptions for "CellularBandsWidget" folder in "CellularBandsWidgetExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 17CB100B2F90000100AABB0B /* CellularBandsWidgetExtension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -54,6 +91,14 @@
 				173877932F4C3C5500585457 /* Exceptions for "CellularInfo" folder in "CellularInfo.Sim" target */,
 			);
 			path = CellularInfo;
+			sourceTree = "<group>";
+		};
+		17CB10092F90000100AABB09 /* CellularBandsWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				17CB100A2F90000100AABB0A /* Exceptions for "CellularBandsWidget" folder in "CellularBandsWidgetExtension" target */,
+			);
+			path = CellularBandsWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -78,6 +123,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		17CB100D2F90000100AABB0D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				17CB10042F90000100AABB04 /* WidgetKit.framework in Frameworks */,
+				17CB10052F90000100AABB05 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -88,6 +142,8 @@
 				174FCD862F757E8B0030C946 /* CryptoKit.framework */,
 				17D90D452F6A2D0400976023 /* CoreHaptics.framework */,
 				174BA03E2F2DAAEE007C0B8A /* CoreTelephony.framework */,
+				17CB10022F90000100AABB02 /* WidgetKit.framework */,
+				17CB10032F90000100AABB03 /* SwiftUI.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -96,6 +152,7 @@
 			isa = PBXGroup;
 			children = (
 				17CE03BB2F29818900124D88 /* CellularInfo */,
+				17CB10092F90000100AABB09 /* CellularBandsWidget */,
 				174BA03D2F2DAAEE007C0B8A /* Frameworks */,
 				17CE03BA2F29818900124D88 /* Products */,
 			);
@@ -106,6 +163,7 @@
 			children = (
 				17CE03B92F29818900124D88 /* CellularInfo.app */,
 				173877912F4C3C5500585457 /* CellularInfo.Sim.app */,
+				17CB10012F90000100AABB01 /* CellularBandsWidgetExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -143,10 +201,12 @@
 				17CE03B52F29818900124D88 /* Sources */,
 				17CE03B62F29818900124D88 /* Frameworks */,
 				17CE03B72F29818900124D88 /* Resources */,
+				17CB10082F90000100AABB08 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				17CB100F2F90000100AABB0F /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				17CE03BB2F29818900124D88 /* CellularInfo */,
@@ -158,6 +218,28 @@
 			productName = CellularInfo;
 			productReference = 17CE03B92F29818900124D88 /* CellularInfo.app */;
 			productType = "com.apple.product-type.application";
+		};
+		17CB100B2F90000100AABB0B /* CellularBandsWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 17CB10102F90000100AABB10 /* Build configuration list for PBXNativeTarget "CellularBandsWidgetExtension" */;
+			buildPhases = (
+				17CB100C2F90000100AABB0C /* Sources */,
+				17CB100D2F90000100AABB0D /* Frameworks */,
+				17CB100E2F90000100AABB0E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				17CB10092F90000100AABB09 /* CellularBandsWidget */,
+			);
+			name = CellularBandsWidgetExtension;
+			packageProductDependencies = (
+			);
+			productName = CellularBandsWidgetExtension;
+			productReference = 17CB10012F90000100AABB01 /* CellularBandsWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -172,6 +254,9 @@
 					17CE03B82F29818900124D88 = {
 						CreatedOnToolsVersion = 16.4;
 						LastSwiftMigration = 1640;
+					};
+					17CB100B2F90000100AABB0B = {
+						CreatedOnToolsVersion = 16.4;
 					};
 				};
 			};
@@ -195,6 +280,7 @@
 			targets = (
 				17CE03B82F29818900124D88 /* CellularInfo */,
 				173877892F4C3C5500585457 /* CellularInfo.Sim */,
+				17CB100B2F90000100AABB0B /* CellularBandsWidgetExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -208,6 +294,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		17CE03B72F29818900124D88 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		17CB100E2F90000100AABB0E /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -231,7 +324,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		17CB100C2F90000100AABB0C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		17CB100F2F90000100AABB0F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 17CB100B2F90000100AABB0B /* CellularBandsWidgetExtension */;
+			targetProxy = 17CB10072F90000100AABB07 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1738778F2F4C3C5500585457 /* Debug */ = {
@@ -556,6 +664,70 @@
 			};
 			name = Release;
 		};
+		17CB10112F90000100AABB11 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CellularBandsWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = CellularBandsWidget;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.developlab.CellularBands.CellularBandsWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		17CB10122F90000100AABB12 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CellularBandsWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = CellularBandsWidget;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.developlab.CellularBands.CellularBandsWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -582,6 +754,15 @@
 			buildConfigurations = (
 				17CE03CD2F29818A00124D88 /* Debug */,
 				17CE03CE2F29818A00124D88 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		17CB10102F90000100AABB10 /* Build configuration list for PBXNativeTarget "CellularBandsWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				17CB10112F90000100AABB11 /* Debug */,
+				17CB10122F90000100AABB12 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
