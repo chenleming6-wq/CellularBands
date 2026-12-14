@@ -6797,26 +6797,54 @@ class CellularDataController {
         }
     }
 
+    /// 读一份当前频段快照（按制式归类），全部 `.keep` 不会写 Modem
+    @available(iOS 14.0, *)
+    private func currentActiveBandsByRAT(slotID: Int) -> [BandRadioAccessTechnology: Set<Int>]? {
+        guard let applied = applyActiveBands(slotID: slotID, writeFor: { _ in .keep }) else {
+            return nil
+        }
+
+        var result: [BandRadioAccessTechnology: Set<Int>] = [:]
+        for (key, values) in applied {
+            result[BandRadioAccessTechnology.from(key: key)] = values
+        }
+        return result
+    }
+
+    /// 某个制式的频段如果被关成了空集合，按快照恢复；没有快照就全部启用
+    ///
+    /// 用于「仅 5G」：4G 必须留着兜底，否则没有 5G 信号时直接无服务。
+    private func restoreWrite(for rat: BandRadioAccessTechnology,
+                              current: [BandRadioAccessTechnology: Set<Int>]?,
+                              slotID: Int) -> BandWrite? {
+        guard let current, let bands = current[rat], bands.isEmpty else {
+            return nil
+        }
+
+        if let snapshot = loadBlockSnapshot(slotID: slotID, rat: rat), !snapshot.isEmpty {
+            return .set(snapshot)
+        }
+        return .all
+    }
+
     /// 应用频段预设模式（极速 / 兼容）
     ///
-    /// **锁定了「仅 4G / 仅 5G」时：被锁定的制式按预设写，另一个制式的频段整个关掉**：
-    /// - 仅 4G → 4G 写预设（极速 = B3，兼容 = B1/B3/B5），**5G 频段关闭**；
-    /// - 仅 5G → 5G 写预设（极速 = n78，兼容 = n1/n78/n77），**4G 频段关闭**；
-    /// - 3G / 2G 不碰。
+    /// 锁定「仅 4G」时：4G 按预设写，**5G 频段关闭**（否则基带会跳到 5G）；
+    /// 锁定「仅 5G」时：5G 按预设写，**4G 频段保留作兜底**（关掉后没 5G 信号会直接无服务）；
+    /// 3G / 2G 不碰。
     ///
-    /// 为什么要关掉另一个制式：只改锁定那侧的频段时，CommCenter 重新评估后
-    /// 依然会把基带放到另一个制式上（仅 4G 却驻留 5G n78；仅 5G 却停在 4G B3）。
-    /// 频段关掉后基带物理上没法驻留那个制式，锁定才真正生效。
-    /// 切回另一个模式时会按记住的预设把频段补回来。
-    ///
-    /// 没有锁定制式时保持原行为：4G / 5G 都按预设写，3G / 2G 写空集合关闭，
-    /// 保证「全网只剩预设里那几个频段」。
+    /// 没有锁定制式时保持原行为：4G / 5G 都按预设写，3G / 2G 写空集合关闭。
     @available(iOS 14.0, *)
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
         let locked = getNetworkModeLock(slotID: slotID)
 
         // 记住用户点的是哪个预设：切换「仅 4G / 仅 5G」时要把它补写到新制式上
         savePresetChoice(slotID: slotID, mode: mode)
+
+        // 仅 5G 时 4G 要留着兜底；如果它之前被关成了空集合，这里恢复回来
+        let lteRestore: BandWrite? = (locked == .nrOnly)
+            ? restoreWrite(for: .LTE, current: currentActiveBandsByRAT(slotID: slotID), slotID: slotID)
+            : nil
 
         return applyActiveBands(slotID: slotID) { rat in
             switch rat {
@@ -6832,13 +6860,11 @@ class CellularDataController {
                 return .set(mode.nrBands)
 
             case .LTE:
-                // 仅 5G 锁定时**把 4G 频段整个关掉**。
-                // 实测保留 4G 频段当回落时，即使 RAT 掩码写成了仅 NR，
-                // 基带仍然挂在 4G 上不往 5G 走（截图：选仅 5G，状态栏 4G、当前频段 B3）。
-                // 4G 频段关掉之后基带物理上没法驻留 4G，才真正会切到 5G。
-                // 代价：5G 没信号时会直接无服务（这就是「仅 5G」的含义）。
+                // 仅 5G 锁定时**保留 4G 频段作为兜底**：
+                // 关掉 4G 之后只要没有 5G 信号就会直接无服务，得不偿失。
+                // 之前版本把它关掉过，所以发现是空集合时要恢复。
                 if locked == .nrOnly {
-                    return .set([])
+                    return lteRestore ?? .keep
                 }
                 return .set(mode.lteBands)
 
@@ -6853,14 +6879,10 @@ class CellularDataController {
         }
     }
 
-    /// 按网络模式锁定关闭另一个制式的频段（没选过预设时用）
+    /// 按网络模式锁定处理「另一个制式」的频段（没选过预设时用）
     ///
-    /// 只做两件事：
-    /// - 即将被关掉的那个制式：先存一份频段快照，再写空集合；
-    /// - 另一个制式如果现在是空的（上次被关过），按快照恢复回来。
-    ///
-    /// 这样「仅 4G」时基带没法驻留 5G、「仅 5G」时没法驻留 4G，
-    /// 来回切换也不会把频段永久弄丢。
+    /// - 仅 4G：关掉 5G（先存快照，切回来时恢复）；
+    /// - 仅 5G：**不关 4G**，4G 留着兜底；只在它被关成空集合时恢复。
     @available(iOS 14.0, *)
     @discardableResult
     func enforceBandBlockForNetworkLock(slotID: Int) -> [String: Set<Int>]? {
@@ -6868,40 +6890,28 @@ class CellularDataController {
             return nil
         }
 
-        let blocked: BandRadioAccessTechnology = (locked == .lteOnly) ? .NR : .LTE
-        let unblocked: BandRadioAccessTechnology = (locked == .lteOnly) ? .LTE : .NR
-
-        // 先读一份当前频段：全部 .keep 不会写 Modem
-        guard let current = applyActiveBands(slotID: slotID, writeFor: { _ in .keep }) else {
+        guard let current = currentActiveBandsByRAT(slotID: slotID) else {
             return nil
         }
 
-        func currentBands(of rat: BandRadioAccessTechnology) -> Set<Int>? {
-            for (key, values) in current where BandRadioAccessTechnology.from(key: key) == rat {
-                return values
+        if locked == .nrOnly {
+            // 仅 5G：4G 保留兜底，只在它被关掉时恢复
+            let restore = restoreWrite(for: .LTE, current: current, slotID: slotID)
+            guard let restore else {
+                return nil
             }
-            return nil
+            return applyActiveBands(slotID: slotID) { rat in
+                rat == .LTE ? restore : .keep
+            }
         }
 
-        // 即将被关掉的制式：先存快照，切回来时要恢复
-        if let bands = currentBands(of: blocked), !bands.isEmpty {
-            saveBlockSnapshot(slotID: slotID, rat: blocked, bands: bands)
-        }
-
-        // 另一个制式如果现在是空的（之前被关过），用快照恢复
-        var restore: Set<Int>?
-        if let bands = currentBands(of: unblocked), bands.isEmpty {
-            restore = loadBlockSnapshot(slotID: slotID, rat: unblocked)
+        // 仅 4G：关掉 5G，关之前先存快照
+        if let bands = current[.NR], !bands.isEmpty {
+            saveBlockSnapshot(slotID: slotID, rat: .NR, bands: bands)
         }
 
         return applyActiveBands(slotID: slotID) { rat in
-            if rat == blocked {
-                return .set([])
-            }
-            if rat == unblocked, let restore, !restore.isEmpty {
-                return .set(restore)
-            }
-            return .keep
+            rat == .NR ? .set([]) : .keep
         }
     }
 
@@ -6995,10 +7005,10 @@ class CellularDataController {
                                              preferred: option.preferred)
         replayNetworkMode(slotID: slotID, saved: mode)
 
-        // 频段层面也要跟上：只锁 RAT 掩码的话，基带仍然会驻留在另一个制式上
+        // 频段层面也要跟上：只锁 RAT 掩码的话，基带可能仍然驻留在另一个制式上
         // （截图：选仅 5G、5G 频段也都勾上了，状态栏却还是 4G / B3）。
-        // - 选过预设 → 按预设写新制式的频段，并关掉另一个制式；
-        // - 没选过预设 → 只关掉另一个制式，切回来时按快照恢复。
+        // - 选过预设 → 按预设写新制式的频段（仅 4G 额外关掉 5G）；
+        // - 没选过预设 → 只处理「另一个制式」（仅 4G 关 5G；仅 5G 保留 4G 兜底）。
         if let preset = loadPresetChoice(slotID: slotID) {
             if let appliedBands = applyBandPreset(slotID: slotID, mode: preset) {
                 BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
@@ -7006,6 +7016,11 @@ class CellularDataController {
         } else if let appliedBands = enforceBandBlockForNetworkLock(slotID: slotID) {
             BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
         }
+
+        // 频段写完后再把 RAT 掩码补写一遍，让掩码成为最后生效的写入，
+        // 尽量促使基带按新模式重新驻留（仅 5G 时尤其需要）。
+        _ = writeNetworkMode(slotID: slotID, mode: mode)
+        replayNetworkMode(slotID: slotID, saved: mode)
 
         return true
     }
