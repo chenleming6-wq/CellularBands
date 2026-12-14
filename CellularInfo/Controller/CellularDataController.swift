@@ -11,6 +11,25 @@ class CellularDataController {
     
     // 数据提供者的对象
     private let coreTelephonyController: CoreTelephonyController = CoreTelephonyController.instance
+
+    /// 重放窗口结束时间：窗口内由重放负责纠正，巡检不重复写
+    ///
+    /// 每写一次 Modem 都可能触发一次重新注册（短暂断网），
+    /// 同一次漂移被重放和巡检各写一遍，就是断两次。
+    private let replayStateLock = NSLock()
+    private var _replayWindowEnd: Date = .distantPast
+    private var replayWindowEnd: Date {
+        get {
+            replayStateLock.lock()
+            defer { replayStateLock.unlock() }
+            return _replayWindowEnd
+        }
+        set {
+            replayStateLock.lock()
+            _replayWindowEnd = newValue
+            replayStateLock.unlock()
+        }
+    }
     
     private lazy var coreTelephonyCompatibleController: CoreTelephonyCompatibleController? = {
         if #available(iOS 15.0, *) {
@@ -6812,6 +6831,31 @@ class CellularDataController {
         return true
     }
 
+    /// Modem 当前的网络模式是否已经满足目标
+    ///
+    /// ⚠️ 只比 selection 的**语义**，不比 preferred：
+    /// preferred 是系统自己维护的偏好，写进去的值和读回来的值本来就可能不一样，
+    /// 拿它做等值比较会导致「永远判定为漂移」→ 每轮重放 / 巡检都重写一遍
+    /// → 每次写入都可能触发一次重新注册，体感就是反复短暂断网。
+    private func isNetworkModeSatisfied(current: (selection: String, preferred: String),
+                                        target: (selection: String, preferred: String)) -> Bool {
+        guard !target.selection.isEmpty else {
+            return true
+        }
+
+        // 目标是仅 4G：当前在 LTE 上就算满足
+        if target.selection.contains("LTE") {
+            return current.selection.contains("LTE")
+        }
+
+        // 目标是仅 5G：NR / NRStandAlone / NRNonStandAlone 都算满足
+        if target.selection.contains("NR") {
+            return current.selection.contains("NR")
+        }
+
+        return current.selection == target.selection
+    }
+
     /// 已经是目标模式就跳过写入
     ///
     /// 与重放 / 巡检用同一套“是否漂移”判定，避免两套标准不一致。
@@ -6823,11 +6867,8 @@ class CellularDataController {
             return false
         }
 
-        let preferred = mode.preferred.isEmpty ? mode.selection : mode.preferred
-
         if let current = getSlotNetworkModeRaw(slotID: slotID),
-           current.selection == mode.selection,
-           (current.preferred.isEmpty ? current.selection : current.preferred) == preferred {
+           isNetworkModeSatisfied(current: current, target: mode) {
             NSLog("[CellularBands]<NetMode> already %@, skip write", mode.selection)
             return true
         }
@@ -6931,6 +6972,11 @@ class CellularDataController {
         }
         let remaining = Array(delays.dropFirst())
 
+        // 标记重放窗口：窗口内巡检不重复纠正
+        if let last = delays.last {
+            replayWindowEnd = Date().addingTimeInterval(last + 1.0)
+        }
+
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else {
                 return
@@ -6948,8 +6994,7 @@ class CellularDataController {
             }
 
             if let current = self.getSlotNetworkModeRaw(slotID: slotID),
-               current.selection == target.selection,
-               current.preferred == target.preferred {
+               self.isNetworkModeSatisfied(current: current, target: target) {
                 // 本轮一致，不用写；但**继续观察**，后面可能还会被覆盖
                 self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback, delays: remaining)
                 return
@@ -6973,9 +7018,13 @@ class CellularDataController {
             return false
         }
 
+        // 重放窗口内不重复纠正，避免同一次漂移被写两遍
+        if Date() < replayWindowEnd {
+            return false
+        }
+
         if let current = getSlotNetworkModeRaw(slotID: slotID),
-           current.selection == locked.selection,
-           current.preferred == locked.preferred {
+           isNetworkModeSatisfied(current: current, target: locked) {
             return false
         }
 
