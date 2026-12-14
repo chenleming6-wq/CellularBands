@@ -7040,41 +7040,33 @@ class CellularDataController {
                                              selection: option.selection,
                                              preferred: option.preferred)
 
-        // 频段先写：掩码最后写，两种改动才不会互相覆盖；中间也不会多一次重新注册。
+        // 掩码**先**写：这时基带还没被频段改动打扰，写入最容易成功。
+        //
+        // 之前是频段先写、掩码后写：频段一变基带立刻重新注册，紧接着写掩码就会瞬时失败，
+        // 于是被判成「设定失败」并把锁定清掉 —— 但频段其实已经生效，
+        // 用户看到的就是「提示失败、实际已切换成功、分段选择器却两个都不亮」。
+        for attempt in 1...3 {
+            if writeNetworkModeIfNeeded(slotID: slotID, mode: mode) { break }
+            if attempt < 3 { Thread.sleep(forTimeInterval: 0.4) }
+        }
+        // 掩码万一没写进去也不算整体失败：锁定值已落盘，
+        // 下面的重放链和界面每 5 秒的巡检会继续补写。
+        replayNetworkMode(slotID: slotID, saved: mode)
+
+        // 然后写频段（按上面落盘的新锁定值决定关掉哪个制式）：
         // - 选过预设 → 按预设写频段（仅 4G 额外关掉 5G）；
         // - 没选过预设 → 只处理「另一个制式」（仅 4G 关 5G；仅 5G 保留 4G 兜底）。
         //
         // ⚠️ 这里**不额外补写掩码**：
         // 之前为了把基带推到 5G，在写完频段后又补写一次掩码、2.5 秒再「踢」一次，
         // 结果连续三次写入把 CommCenter 卡在反复重新注册上，表现为整段无服务。
-        // 现在只做一次频段写入 + 一次掩码写入。
         if let preset = loadPresetChoice(slotID: slotID) {
             if let appliedBands = applyBandPreset(slotID: slotID, mode: preset) {
                 BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
             }
         } else if let appliedBands = enforceBandBlockForNetworkLock(slotID: slotID) {
             BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
-        }
-
-        // 掩码最后写。已经符合目标就跳过，避免多一次重新注册。
-        // 基带忙时写入会瞬时失败，隔 0.4 秒重试，最多 3 次，减少「设定失败」。
-        var success = false
-        for attempt in 1...3 {
-            success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
-            if success { break }
-            if attempt < 3 { Thread.sleep(forTimeInterval: 0.4) }
-        }
-        guard success else {
-            // 掩码没写进去就别留一条假锁定，否则界面显示已锁定、实际没有
-            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
-            NSLog("[CellularBands]<NetMode> mask write failed, lock cleared")
-            return false
-        }
-
-        replayNetworkMode(slotID: slotID, saved: mode)
-
-        // 没选过预设时上面那条路不会起看护，这里补一条
-        if loadPresetChoice(slotID: slotID) == nil {
+            // 没走预设那条路时上面不会起服务看护，这里补一条
             startServiceGuard(slotID: slotID,
                               reason: "mode \(option.title)",
                               priorService: hadService)
