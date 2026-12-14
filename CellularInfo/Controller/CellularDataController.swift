@@ -6829,22 +6829,16 @@ class CellularDataController {
 
     /// 应用频段预设模式（极速 / 兼容）
     ///
-    /// 锁定「仅 4G」时：4G 按预设写，**5G 频段关闭**（否则基带会跳到 5G）；
-    /// 锁定「仅 5G」时：5G 按预设写，**4G 频段保留作兜底**（关掉后没 5G 信号会直接无服务）；
-    /// 3G / 2G 不碰。
-    ///
-    /// 没有锁定制式时保持原行为：4G / 5G 都按预设写，3G / 2G 写空集合关闭。
+    /// - 锁定「仅 4G」：4G 按预设写，**5G 频段关闭**（否则基带会跳到 5G）；
+    /// - 锁定「仅 5G」：4G 与 5G **都按预设写**（4G 保留兜底，界面与预期一致）；
+    /// - 未锁定：4G / 5G 都按预设写，3G / 2G 写空集合关闭；
+    /// - 3G / 2G：锁定制式时一律不碰。
     @available(iOS 14.0, *)
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
         let locked = getNetworkModeLock(slotID: slotID)
 
         // 记住用户点的是哪个预设：切换「仅 4G / 仅 5G」时要把它补写到新制式上
         savePresetChoice(slotID: slotID, mode: mode)
-
-        // 仅 5G 时 4G 要留着兜底；如果它之前被关成了空集合，这里恢复回来
-        let lteRestore: BandWrite? = (locked == .nrOnly)
-            ? restoreWrite(for: .LTE, current: currentActiveBandsByRAT(slotID: slotID), slotID: slotID)
-            : nil
 
         return applyActiveBands(slotID: slotID) { rat in
             switch rat {
@@ -6860,12 +6854,9 @@ class CellularDataController {
                 return .set(mode.nrBands)
 
             case .LTE:
-                // 仅 5G 锁定时**保留 4G 频段作为兜底**：
-                // 关掉 4G 之后只要没有 5G 信号就会直接无服务，得不偿失。
-                // 之前版本把它关掉过，所以发现是空集合时要恢复。
-                if locked == .nrOnly {
-                    return lteRestore ?? .keep
-                }
+                // 仅 5G 锁定时 4G 也**按预设写**（不是保留原样、也不是全开）：
+                // 兼容 = B1/B3/B5，极速 = B3 —— 与界面预期一致，
+                // 同时 4G 有频段可用，没 5G 信号时能兜底，不会直接无服务。
                 return .set(mode.lteBands)
 
             default:
@@ -7021,6 +7012,23 @@ class CellularDataController {
         // 尽量促使基带按新模式重新驻留（仅 5G 时尤其需要）。
         _ = writeNetworkMode(slotID: slotID, mode: mode)
         replayNetworkMode(slotID: slotID, saved: mode)
+
+        // 仅 5G：基带常常写完掩码还赖在 4G 上。
+        // 2.5 秒后确认一次，如果实际驻留还不是 5G，就把掩码再踢一脚。
+        // 只踢这一次，不做循环重写，避免反复重新注册造成断网。
+        if option == .nrOnly {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self,
+                      NetworkModeLockUtils.shared.loadLock(slotID: slotID) != nil else {
+                    return
+                }
+                guard self.getSlotActualGeneration(slotID: slotID) != ._5G else {
+                    return
+                }
+                NSLog("[CellularBands]<NetMode> still not on 5G after switch, kick rat selection")
+                _ = self.writeNetworkMode(slotID: slotID, mode: mode)
+            }
+        }
 
         return true
     }
