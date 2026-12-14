@@ -528,6 +528,126 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         present(alert, animated: true)
     }
 
+    /// 刷新数据
+    /// force = 是否强制刷新数据
+    private func reloadData(force: Bool = false) {
+
+        // 先重新检测哪些卡槽有卡（插拔卡后能自动反映）
+        refreshAvailableSlots()
+
+        // 判断是否允许编辑
+        canEdit = cellularDataController.getDeviceSlotEnabled(slotID: slotID)
+
+        // 获取基本信息
+        let allInfoGroups = cellularDataController.getConfigureNetworkBandInfoGroup(slotID: slotID)
+
+        if canEdit {
+            // 可编辑时只保留运营商名称 / 当前使用频段 / 信噪比，收紧界面
+            configureNetworkBandInfoGroup = filteredInfoGroups(allInfoGroups)
+        } else {
+            // 卡槽不可编辑（无 SIM 卡 / 未启用）时全量展示，用来说明为什么不能改
+            configureNetworkBandInfoGroup = allInfoGroups
+        }
+        
+        if force {
+            // 这一次 reload 是完整重新读取 Modem 状态，
+            // 因此旧的未保存修改会被丢弃。
+            hasUnsavedChanges = false
+        }
+        
+        if hasUnsavedChanges == false { // 如果有未保存的频段信息则只刷新基本信息
+
+            groupOptions.removeAll()
+            visibleNetworkGroups.removeAll()
+            supportedBands.removeAll()
+            activeBands.removeAll()
+
+            originalBandInfo = nil
+            loadingError = nil
+            
+            do {
+                // 获取 CTBandInfo
+                let bandInfo = try cellularDataController.getSlotBandInfo(slotID: slotID)
+
+                guard let bandInfo else {
+                    return
+                }
+                
+                originalBandInfo = bandInfo
+
+                let activeDictionary = (bandInfo.fActiveBands as? [String: Any]) ?? [:]
+
+                for (ratKey, values) in activeDictionary {
+                    let numbers = (values as? [NSNumber] ?? [])
+                    activeBands[ratKey] = Set(numbers.map(\.intValue))
+                }
+
+                /*
+                 fSupportedBands：
+                 当前设备允许显示/配置的 Band。
+                 这里绝对不能把 SupportedBands 添加到 activeBands。
+                 Supported ≠ Active。
+                 Supported 只负责决定 UI 显示哪些按钮。
+                 */
+                let supportedDictionary = (bandInfo.fSupportedBands as? [String: Any]) ?? [:]
+
+                for (ratKey, values) in supportedDictionary {
+
+                    let bandValues = Set((values as? [NSNumber] ?? []).map(\.intValue))
+                    supportedBands[ratKey] = bandValues
+
+                    // 根据 SupportedBands 构建 UI
+                    let rat = BandRadioAccessTechnology.from(key: ratKey)
+
+                    guard networkGroups.contains(rat) else {
+                        continue
+                    }
+
+                    // 只展示两个预设用到的频段，其余频段按钮全部隐藏。
+                    // 注意：这里只是不显示，supportedBands / activeBands 仍保留完整数据，
+                    // 保存时未显示的频段会按 Modem 原值写回，不会被意外关闭。
+                    let visibleValues: Set<Int>
+                    if let whitelist = visibleBands(for: rat) {
+                        visibleValues = bandValues.intersection(whitelist)
+                    } else {
+                        visibleValues = bandValues
+                    }
+
+                    guard !visibleValues.isEmpty else {
+                        continue
+                    }
+
+                    groupOptions[rat, default: []].append(contentsOf: visibleValues.map {
+                        Band(rat: rat, value: $0)
+                    })
+
+                }
+
+                // 按照rat排序
+                for group in networkGroups {
+                    groupOptions[group]?.sort {
+                        $0.value < $1.value
+                    }
+                }
+
+                // 只显示实际存在 Band 的网络制式
+                visibleNetworkGroups = networkGroups.filter {
+                    guard let bands = groupOptions[$0] else {
+                        return false
+                    }
+
+                    return !bands.isEmpty
+                }
+
+            } catch {
+                loadingError = error
+            }
+        }
+        
+        // UI刷新
+        tableView.reloadData()
+    }
+
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
