@@ -6579,6 +6579,19 @@ class CellularDataController {
         return nil
     }
 
+    /// 写频段时对单个制式的处理方式
+    private enum BandWrite {
+
+        /// 写入指定频段（空集合 = 关闭该制式）
+        case set(Set<Int>)
+
+        /// 全部启用（恢复默认）
+        case all
+
+        /// 完全不动，保持 Modem 当前值，也不参与差量比较
+        case keep
+    }
+
     /// 把频段组合写入 Modem，并保持当前网络模式不变
     ///
     /// 写入 fActiveBands 可能触发 CommCenter 重新评估网络模式，
@@ -6588,7 +6601,7 @@ class CellularDataController {
     /// - Returns: 实际写入的频段（RAT 原始 key -> 频段集合），失败返回 nil
     @available(iOS 14.0, *)
     private func applyActiveBands(slotID: Int,
-                                  allowedFor: (BandRadioAccessTechnology) -> Set<Int>?) -> [String: Set<Int>]? {
+                                  writeFor: (BandRadioAccessTechnology) -> BandWrite) -> [String: Set<Int>]? {
         guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
                 ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
             return nil
@@ -6604,7 +6617,11 @@ class CellularDataController {
             let bandInfo = try coreTelephonyController.getSlotBandInfo(context: context)
             let supportedDictionary = (bandInfo.fSupportedBands as? [String: Any]) ?? [:]
 
-            let updatedActiveBands = NSMutableDictionary()
+            let currentActiveBands = (bandInfo.fActiveBands as? [String: Any]) ?? [:]
+
+            // 从 Modem 当前值起步：`.keep` 的制式原样留在字典里，
+            // 这样写回去时它们和现在完全一致，CommCenter 不会觉得这些制式的配置变了。
+            let updatedActiveBands = (bandInfo.fActiveBands.mutableCopy() as? NSMutableDictionary) ?? NSMutableDictionary()
             var appliedBands: [String: Set<Int>] = [:]
 
             for (ratKey, rawValues) in supportedDictionary {
@@ -6619,10 +6636,23 @@ class CellularDataController {
                     supported = []
                 }
 
-                let allowed = allowedFor(BandRadioAccessTechnology.from(key: ratKey))
+                let directive = writeFor(BandRadioAccessTechnology.from(key: ratKey))
 
                 let values: Set<Int>
-                if let allowed {
+                switch directive {
+                case .keep:
+                    // 不动这个制式：保持 Modem 当前值，不覆盖。
+                    // appliedBands 里仍然记下当前值，方便上层落盘时拿到完整快照。
+                    if let current = normalizedBandSet(currentActiveBands[ratKey]) {
+                        appliedBands[ratKey] = current
+                    }
+                    continue
+
+                case .all:
+                    // 全部启用（恢复默认）
+                    values = supported
+
+                case .set(let allowed):
                     if allowed.isEmpty {
                         // 调用方主动要求关闭该制式（模式按钮对 3G / 2G 的处理）
                         values = []
@@ -6634,9 +6664,6 @@ class CellularDataController {
                             NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, writing empty set", ratKey)
                         }
                     }
-                } else {
-                    // nil = 不限制，保持设备默认（全部启用），用于「恢复默认」
-                    values = supported
                 }
 
                 updatedActiveBands[ratKey] = NSMutableArray(array: values.sorted().map {
@@ -6674,26 +6701,43 @@ class CellularDataController {
 
     /// 应用频段预设模式（极速 / 兼容）
     ///
-    /// 严格只保留预设指定的频段：
-    /// - 5G (NR) 只保留预设里的频段
-    /// - 4G (LTE) 只保留预设里的频段
-    /// - 其余制式（3G / 2G 等）**全部关闭**，写入空集合
+    /// **锁定了「仅 4G / 仅 5G」时，只动被锁定的那个制式的频段，其余制式一律不碰**：
+    /// - 仅 4G → 只写 4G 频段（极速 = B3，兼容 = B1/B3/B5），5G 与 3G/2G 保持 Modem 原值；
+    /// - 仅 5G → 只写 5G 频段（极速 = n78，兼容 = n1/n78/n77），4G 与 3G/2G 保持 Modem 原值。
     ///
-    /// 这样点击模式按钮后，全网只剩预设里那几个频段，
-    /// 不会出现「3G / 2G 仍然勾选」的情况。
+    /// 原因：写频段会让 CommCenter 重新评估整个频段配置，
+    /// 连带把网络模式放开（基带跳到另一个制式上重新注册）——也就是切换模式时的短暂断网。
+    /// 既然当前锁定的制式用不到别的制式，就没必要去改它们。
+    ///
+    /// 没有锁定制式时保持原行为：4G / 5G 都按预设写，3G / 2G 写空集合关闭，
+    /// 保证「全网只剩预设里那几个频段」。
     @available(iOS 14.0, *)
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
+        let locked = getNetworkModeLock(slotID: slotID)
+
         return applyActiveBands(slotID: slotID) { rat in
             switch rat {
             case .NR:
-                return mode.nrBands
+                // 仅 4G 锁定时不去复选 5G 频段
+                if locked == .lteOnly {
+                    return .keep
+                }
+                return .set(mode.nrBands)
+
             case .LTE:
-                return mode.lteBands
+                // 仅 5G 锁定时不去复选 4G 频段
+                if locked == .nrOnly {
+                    return .keep
+                }
+                return .set(mode.lteBands)
+
             default:
-                // 返回空集合 = 该制式全部关闭。
-                // 注意不能返回 nil：nil 表示「不限制，保持设备默认」，
-                // 那会让 3G / 2G 继续全部启用，与「只保留 6 个频段」的要求不符。
-                return []
+                // 已锁定制式时，3G / 2G 反正用不到，同样不碰
+                if locked != nil {
+                    return .keep
+                }
+                // 未锁定：空集合 = 关闭该制式（3G / 2G）
+                return .set([])
             }
         }
     }
@@ -7090,7 +7134,7 @@ class CellularDataController {
     /// - Returns: 实际写入的频段（RAT 原始 key -> 频段集合），失败返回 nil
     @available(iOS 14.0, *)
     func restoreSlotActiveBand(slotID: Int) -> [String: Set<Int>]? {
-        return applyActiveBands(slotID: slotID) { _ in nil }
+        return applyActiveBands(slotID: slotID) { _ in .all }
     }
     
 }

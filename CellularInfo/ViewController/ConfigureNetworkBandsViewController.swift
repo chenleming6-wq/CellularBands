@@ -1099,6 +1099,10 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     ///
     /// 注意要和设备实际支持的频段取交集后再比：
     /// 写入 Modem 时就是 `预设 ∩ 支持`，不支持的频段本来就不会被写进去。
+    ///
+    /// ⚠️ 锁定了「仅 4G / 仅 5G」时**只比被锁定的那个制式**：
+    /// 点模式按钮只改锁定制式的频段，另一个制式保持 Modem 原值，
+    /// 拿它去和预设比会永远对不上，导致两个按钮都不高亮。
     private func currentPresetMode() -> BandPresetMode? {
         func bands(of dict: [String: Set<Int>], for rat: BandRadioAccessTechnology) -> Set<Int>? {
             for (key, values) in dict where BandRadioAccessTechnology.from(key: key) == rat {
@@ -1107,8 +1111,17 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             return nil
         }
 
-        guard let activeNR = bands(of: activeBands, for: .NR),
-              let activeLTE = bands(of: activeBands, for: .LTE) else {
+        let locked = cellularDataController.getNetworkModeLock(slotID: slotID)
+        let checkNR = (locked != .lteOnly)
+        let checkLTE = (locked != .nrOnly)
+
+        let activeNR = checkNR ? bands(of: activeBands, for: .NR) : nil
+        let activeLTE = checkLTE ? bands(of: activeBands, for: .LTE) : nil
+
+        if checkNR && activeNR == nil {
+            return nil
+        }
+        if checkLTE && activeLTE == nil {
             return nil
         }
 
@@ -1120,13 +1133,19 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             let expectedNR = supportedNR.isEmpty ? mode.nrBands : mode.nrBands.intersection(supportedNR)
             let expectedLTE = supportedLTE.isEmpty ? mode.lteBands : mode.lteBands.intersection(supportedLTE)
 
-            guard !expectedNR.isEmpty, !expectedLTE.isEmpty else {
-                continue
+            if checkNR {
+                guard !expectedNR.isEmpty, let activeNR, activeNR == expectedNR else {
+                    continue
+                }
             }
 
-            if activeNR == expectedNR && activeLTE == expectedLTE {
-                return mode
+            if checkLTE {
+                guard !expectedLTE.isEmpty, let activeLTE, activeLTE == expectedLTE else {
+                    continue
+                }
             }
+
+            return mode
         }
 
         return nil
