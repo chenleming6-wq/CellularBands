@@ -6607,12 +6607,22 @@ class CellularDataController {
                 appliedBands[ratKey] = values
             }
 
+            // 差量判断：目标频段与 Modem 当前值完全一致就**不写 Modem**。
+            // 每写一次 fActiveBands 都会让 CommCenter 重新评估并可能触发重新注册（表现为短暂断网），
+            // 重复点同一个模式按钮本来就不应该有任何副作用。
+            if isSameActiveBands(current: (bandInfo.fActiveBands as? [String: Any]) ?? [:],
+                                 target: (updatedActiveBands as? [String: Any]) ?? [:]) {
+                NSLog("[CellularBands]<BandPreset> bands unchanged, skip modem write")
+                return appliedBands
+            }
+
             bandInfo.fActiveBands = updatedActiveBands
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
-            // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置
+            // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置。
+            // 用 IfNeeded：模式没变就不写，少一次重新注册。
             if let previousMode {
-                _ = writeNetworkMode(slotID: slotID, mode: previousMode)
+                _ = writeNetworkModeIfNeeded(slotID: slotID, mode: previousMode)
                 replayNetworkMode(slotID: slotID, saved: previousMode)
             } else {
                 NSLog("[CellularBands]<NetMode> cannot read current network mode, skip restore")
@@ -6685,12 +6695,19 @@ class CellularDataController {
                 })
             }
 
+            // 差量判断：没变就不写 Modem，避免无谓的重新注册（短暂断网）
+            if isSameActiveBands(current: (bandInfo.fActiveBands as? [String: Any]) ?? [:],
+                                 target: (updatedActiveBands as? [String: Any]) ?? [:]) {
+                NSLog("[CellularBands]<BandToggle> bands unchanged, skip modem write")
+                return true
+            }
+
             bandInfo.fActiveBands = updatedActiveBands
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
-            // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置
+            // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置。
             if let previousMode {
-                _ = writeNetworkMode(slotID: slotID, mode: previousMode)
+                _ = writeNetworkModeIfNeeded(slotID: slotID, mode: previousMode)
                 replayNetworkMode(slotID: slotID, saved: previousMode)
             } else {
                 NSLog("[CellularBands]<NetMode> cannot read current network mode, skip restore")
@@ -6716,7 +6733,8 @@ class CellularDataController {
     func setNetworkModeLock(slotID: Int, option: NetworkModeOption) -> Bool {
         let mode = (selection: option.selection, preferred: option.preferred)
 
-        let success = writeNetworkMode(slotID: slotID, mode: mode)
+        // 已经是目标模式就不重写，避免无谓的重新注册（短暂断网）
+        let success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
         guard success else {
             return false
         }
@@ -6751,6 +6769,70 @@ class CellularDataController {
     @available(iOS 14.0, *)
     func clearNetworkModeLock(slotID: Int) {
         NetworkModeLockUtils.shared.clearLock(slotID: slotID)
+    }
+
+    // MARK: - 差量写入（减少断网）
+
+    /// 把私有 API 返回的频段数组统一转成 Set<Int>
+    private func normalizedBandSet(_ raw: Any?) -> Set<Int>? {
+        if let numbers = raw as? [NSNumber] {
+            return Set(numbers.map(\.intValue))
+        }
+        if let ints = raw as? [Int] {
+            return Set(ints)
+        }
+        if let array = raw as? [Any] {
+            return Set(array.compactMap { ($0 as? NSNumber)?.intValue })
+        }
+        return nil
+    }
+
+    /// 目标频段与 Modem 当前值是否完全一致
+    ///
+    /// 一致时调用方应当**跳过写入**：
+    /// 每写一次 fActiveBands，CommCenter 都会重新评估频段配置，
+    /// 并可能触发一次重新注册，用户体感就是短暂断网。
+    /// 读不出频段集合时按“不一致”处理（保守起见）。
+    private func isSameActiveBands(current: [String: Any], target: [String: Any]) -> Bool {
+        guard !target.isEmpty, current.count == target.count else {
+            return false
+        }
+
+        for (ratKey, targetValue) in target {
+            guard let currentValue = current[ratKey],
+                  let currentSet = normalizedBandSet(currentValue),
+                  let targetSet = normalizedBandSet(targetValue) else {
+                return false
+            }
+            if currentSet != targetSet {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    /// 已经是目标模式就跳过写入
+    ///
+    /// 与重放 / 巡检用同一套“是否漂移”判定，避免两套标准不一致。
+    /// 读不到值时照常写入（保守起见）。
+    @available(iOS 14.0, *)
+    @discardableResult
+    private func writeNetworkModeIfNeeded(slotID: Int, mode: (selection: String, preferred: String)) -> Bool {
+        guard !mode.selection.isEmpty else {
+            return false
+        }
+
+        let preferred = mode.preferred.isEmpty ? mode.selection : mode.preferred
+
+        if let current = getSlotNetworkModeRaw(slotID: slotID),
+           current.selection == mode.selection,
+           (current.preferred.isEmpty ? current.selection : current.preferred) == preferred {
+            NSLog("[CellularBands]<NetMode> already %@, skip write", mode.selection)
+            return true
+        }
+
+        return writeNetworkMode(slotID: slotID, mode: mode)
     }
 
     // MARK: - 网络模式保持
