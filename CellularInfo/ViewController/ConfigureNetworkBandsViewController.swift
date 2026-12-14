@@ -88,10 +88,6 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         return networkModeSectionIndex + 1
     }
 
-    /// 「恢复默认设置」所在的 section（最后一个）
-    private var restoreSectionIndex: Int {
-        return modeSectionIndex + 1
-    }
     
     private var tableView = UITableView()
 
@@ -141,12 +137,22 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         // 右上角只保留刷新按钮。
         // 勾选复选框后立即生效，不再需要「保存 / 提交」按钮。
+        // 右上角：刷新按钮 + 恢复默认按钮（同等小按钮并排）。
+        // 「恢复默认」原先是表格最后一行的大按钮，现改为导航栏按钮。
+        // 注意 rightBarButtonItems 的第 0 项是最靠右的那个，
+        // 所以刷新在最右、恢复默认紧挨在它左边。
         navigationItem.rightBarButtonItems = [
             UIBarButtonItem( // 刷新按钮
                 image: UIImage(systemName: "arrow.clockwise"),
                 style: .plain,
                 target: self,
                 action: #selector(onClickRefreshData)
+            ),
+            UIBarButtonItem( // 恢复默认按钮
+                title: NSLocalizedString("RestoreDefaultSettings", comment: ""),
+                style: .plain,
+                target: self,
+                action: #selector(onClickRestoreDefault)
             )
         ]
 
@@ -498,8 +504,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     // MARK: - 设置总分组数量
     func numberOfSections(in tableView: UITableView) -> Int {
         if canEdit { // 已启用SIM卡的时候再允许编辑
-            // 顶部信息 + 频段分组 + 网络模式 + 模式按钮 + 恢复默认
-            return restoreSectionIndex + 1
+            // 顶部信息 + 频段分组 + 网络模式 + 模式按钮（恢复默认已移到导航栏）
+            return modeSectionIndex + 1
         } else {
             return infoGroupCount
         }
@@ -564,7 +570,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     
     // MARK: - 设置每个分组的底部标题 可以为分组设置尾部文本，如果没有尾部可以返回 nil
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        return section == restoreSectionIndex
+        return section == modeSectionIndex
             ? loadingError?.localizedDescription
             : nil
     }
@@ -603,16 +609,10 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             return cell
         } else if indexPath.section == networkModeSectionIndex { // 网络模式锁定行
             return makeNetworkModeCell()
-        } else if indexPath.section == modeSectionIndex { // 模式按钮行（紧挨在恢复默认上方）
-            return makeModeButtonCell()
         }
 
-        // 最后一组：恢复默认
-        let cell = UITableViewCell(style: .default, reuseIdentifier: "Cell")
-        cell.textLabel?.text = NSLocalizedString("RestoreDefaultSettings", comment: "")
-        cell.textLabel?.textColor = .systemRed // 文本颜色为红色
-        cell.textLabel?.textAlignment = .center // 文本在中间
-        return cell
+        // 最后一组：模式按钮（恢复默认已移到导航栏）
+        return makeModeButtonCell()
     }
 
     /// 网络模式锁定行：自动 / 仅 4G / 仅 5G
@@ -700,11 +700,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     
     // MARK: - Cell的点击事件
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        
-        if indexPath.section == restoreSectionIndex { // 恢复默认
-            tableView.deselectRow(at: indexPath, animated: true)
-            restoreDefaultActiveBands()
-        }
+        // 「恢复默认」已改成导航栏按钮，表格里不再有可点击的行
+        tableView.deselectRow(at: indexPath, animated: true)
     }
 
     // MARK: - UITableView滚动滚动条
@@ -816,6 +813,11 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         }
     }
     
+    /// 导航栏「恢复默认」按钮
+    @objc private func onClickRestoreDefault() {
+        restoreDefaultActiveBands()
+    }
+
     /// 恢复默认网络频段设置
     private func restoreDefaultActiveBands() {
         
