@@ -7154,14 +7154,14 @@ class CellularDataController {
         // 可能把 selection 改成自动 / 双模（同时含 LTE 和 NR），
         // 这时基带会直接驻留 5G —— 也就是用户看到的「跳到 5G 断网，过一会才跳回 4G」。
         // 所以必须要求「含 LTE 且不含 NR」，一旦被放开就立刻纠正。
-        if target.selection.contains("LTE") {
+        if target.preferred.contains("LTE") {
             return current.selection.contains("LTE") && !current.selection.contains("NR")
         }
 
-        // 目标是仅 5G：NR / NRStandAlone / NRNonStandAlone 都算，
-        // 同样要求不能同时含 LTE。
-        if target.selection.contains("NR") {
-            return current.selection.contains("NR") && !current.selection.contains("LTE")
+        // 目标是「5G 优先」（Dual 掩码，允许回落 4G）：
+        // 当前是 Dual / 纯 NR 都算满足，不需要反复重写。
+        if target.preferred.contains("NR") {
+            return current.selection.contains("Dual") || current.selection.contains("NR")
         }
 
         return current.selection == target.selection

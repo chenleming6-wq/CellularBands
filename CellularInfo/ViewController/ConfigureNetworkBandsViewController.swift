@@ -801,6 +801,10 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         }
 
         if let raw = cellularDataController.getSlotNetworkModeRaw(slotID: slotID) {
+            // Dual = 4G + 5G 都允许（仅 5G 用的就是这种掩码，见 NetworkModeOption）
+            if raw.selection.contains("Dual") {
+                return .nrOnly
+            }
             if raw.selection.contains("NR") {
                 return .nrOnly
             }

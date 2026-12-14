@@ -20,18 +20,30 @@ enum NetworkModeOption: CaseIterable, Equatable {
     case nrOnly
 
     /// 写入 Modem 用的 selection 常量
+    ///
+    /// - 仅 4G：硬性只留 LTE。
+    /// - 仅 5G：**不能用 `kCTRegistrationRATSelectionNR`**。
+    ///   那个是「纯 5G（SA+NSA）」掩码，会把 4G 锚点一起禁掉；
+    ///   在 NSA 组网或 SA 未开通的地方，基带找不到可注册的小区，直接表现为**无服务**。
+    ///   所以这里用 `Dual`（4G + 5G 都允许），再用 preferred 把 5G 顶到前面，
+    ///   效果是「优先 5G、没 5G 时回落 4G」，不会无服务。
     var selection: String {
+        switch self {
+        case .lteOnly:
+            return "kCTRegistrationRATSelectionLTE"
+        case .nrOnly:
+            return "kCTRegistrationRATSelectionDual"
+        }
+    }
+
+    /// preferred 与 selection 的配合见上
+    var preferred: String {
         switch self {
         case .lteOnly:
             return "kCTRegistrationRATSelectionLTE"
         case .nrOnly:
             return "kCTRegistrationRATSelectionNR"
         }
-    }
-
-    /// preferred 与 selection 保持一致
-    var preferred: String {
-        return selection
     }
 
     /// 界面上显示的文字
@@ -51,6 +63,10 @@ enum NetworkModeOption: CaseIterable, Equatable {
         case NetworkModeOption.lteOnly.selection:
             return .lteOnly
         case NetworkModeOption.nrOnly.selection:
+            return .nrOnly
+        case "kCTRegistrationRATSelectionNR":
+            // 旧版本「仅 5G」落盘的是纯 NR 掩码（会导致无服务），
+            // 升级后照样认成仅 5G，由后续写入改成 Dual 掩码
             return .nrOnly
         default:
             return nil
