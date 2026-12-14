@@ -1209,10 +1209,31 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         // 否则 IPCC 重载后这套组合会被 CommCenter 冲掉。
         BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
 
-        // 提示里带上当前网络模式，方便确认「锁 4G 后是否仍停在 4G」
+        // 提示里带上「锁定值」和「基带实际驻留的制式」，
+        // 两者不一致就说明 CommCenter 把网络模式改掉了（也就是跳 5G 的那一瞬间）
         let modeText = currentNetworkModeOption()?.title ?? "未锁定"
-        showToast(message: "\(mode.title) 已生效 · 网络模式：\(modeText)")
+        showToast(message: "\(mode.title) 已生效 · 锁定 \(modeText) · 实际 \(actualGenerationText())")
         reloadData(force: true)
+    }
+
+    /// 基带当前实际驻留的制式文字
+    private func actualGenerationText() -> String {
+        switch cellularDataController.getSlotActualGeneration(slotID: slotID) {
+        case ._2G:
+            return "2G"
+        case ._3G:
+            return "3G"
+        case ._4G:
+            return "4G"
+        case ._5G:
+            return "5G"
+        case .noService:
+            return "无服务"
+        case .noPermission:
+            return "无权限"
+        case .unknown:
+            return "未知"
+        }
     }
 
     /// 轻量提示（替换原 AppBadge 动画，精简版没有 TabBar）

@@ -12,6 +12,56 @@ class CellularDataController {
     // 数据提供者的对象
     private let coreTelephonyController: CoreTelephonyController = CoreTelephonyController.instance
 
+    /// 最近一次选择的频段预设（按卡槽落盘）
+    ///
+    /// 切换「仅 4G / 仅 5G」时需要把预设补写到新制式上，
+    /// 所以要记住用户上次点的是极速还是兼容。
+    private let presetChoiceManager = PlistManagerUtils.instance(for: "CellularInfoPresetChoice")
+
+    private func presetChoiceKey(for slotID: Int) -> String {
+        return "PresetSlot\(slotID)"
+    }
+
+    private func savePresetChoice(slotID: Int, mode: BandPresetMode) {
+        let value: String
+        switch mode {
+        case .speed:
+            value = "speed"
+        case .compatible:
+            value = "compatible"
+        }
+        presetChoiceManager.setString(key: presetChoiceKey(for: slotID), value: value)
+        presetChoiceManager.commit()
+    }
+
+    private func loadPresetChoice(slotID: Int) -> BandPresetMode? {
+        switch presetChoiceManager.getString(key: presetChoiceKey(for: slotID), defaultValue: "") {
+        case "speed":
+            return .speed
+        case "compatible":
+            return .compatible
+        default:
+            return nil
+        }
+    }
+
+    private func clearPresetChoice(slotID: Int) {
+        presetChoiceManager.remove(key: presetChoiceKey(for: slotID))
+        presetChoiceManager.commit()
+    }
+
+    /// 卡槽当前**实际驻留**的网络代际
+    ///
+    /// 与「设置里的锁定值」是两回事：截图里选的是仅 4G，基带却驻留在 5G n78，
+    /// 说明只看设置值判断不出问题，必须用实际驻留的制式来兜底。
+    func getSlotActualGeneration(slotID: Int) -> CoreTelephonyEnumMapper.RadioGeneration {
+        guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
+                ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
+            return .unknown
+        }
+        return getSlotRadioAccessTechnologyGeneration(context: context)
+    }
+
     /// 重放窗口结束时间：窗口内由重放负责纠正，巡检不重复写
     ///
     /// 每写一次 Modem 都可能触发一次重新注册（短暂断网），
@@ -6715,17 +6765,24 @@ class CellularDataController {
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
         let locked = getNetworkModeLock(slotID: slotID)
 
+        // 记住用户点的是哪个预设：切换「仅 4G / 仅 5G」时要把它补写到新制式上
+        savePresetChoice(slotID: slotID, mode: mode)
+
         return applyActiveBands(slotID: slotID) { rat in
             switch rat {
             case .NR:
-                // 仅 4G 锁定时不去复选 5G 频段
+                // 仅 4G 锁定时**把 5G 频段整个关掉**。
+                // 实测只改 4G 频段、5G 保持原样时，CommCenter 重新评估后
+                // 依然会把基带放到 5G 上（截图：选仅 4G，状态栏 5G、当前频段 n78）。
+                // 5G 频段关掉之后基带物理上没法驻留 5G，才真正不会跳。
+                // 切回「仅 5G」时会按记住的预设把 5G 频段补回来。
                 if locked == .lteOnly {
-                    return .keep
+                    return .set([])
                 }
                 return .set(mode.nrBands)
 
             case .LTE:
-                // 仅 5G 锁定时不去复选 4G 频段
+                // 仅 5G 锁定时不动 4G 频段：保留 4G 作为回落，避免 5G 信号弱时直接无服务
                 if locked == .nrOnly {
                     return .keep
                 }
@@ -6787,6 +6844,9 @@ class CellularDataController {
             bandInfo.fActiveBands = updatedActiveBands
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
+            // 手动勾选过频段后，预设不再代表当前配置，切换网络模式时不要补写
+            clearPresetChoice(slotID: slotID)
+
             // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置。
             if let previousMode {
                 _ = writeNetworkModeIfNeeded(slotID: slotID, mode: previousMode)
@@ -6825,6 +6885,15 @@ class CellularDataController {
                                              selection: option.selection,
                                              preferred: option.preferred)
         replayNetworkMode(slotID: slotID, saved: mode)
+
+        // 把上次选的预设补写到新制式上：
+        // 「仅 4G」时 5G 频段是被关掉的，切到「仅 5G」必须把 5G 频段恢复回来，
+        // 否则会出现「锁了 5G 却搜不到 5G」。
+        if let preset = loadPresetChoice(slotID: slotID),
+           let appliedBands = applyBandPreset(slotID: slotID, mode: preset) {
+            BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
+        }
+
         return true
     }
 
@@ -7134,6 +7203,8 @@ class CellularDataController {
     /// - Returns: 实际写入的频段（RAT 原始 key -> 频段集合），失败返回 nil
     @available(iOS 14.0, *)
     func restoreSlotActiveBand(slotID: Int) -> [String: Set<Int>]? {
+        // 恢复默认后不再有「当前预设」，切换网络模式时也不要再补写
+        clearPresetChoice(slotID: slotID)
         return applyActiveBands(slotID: slotID) { _ in .all }
     }
     
