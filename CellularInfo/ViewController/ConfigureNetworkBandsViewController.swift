@@ -838,6 +838,9 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         cell.selectionStyle = .none
         cell.backgroundColor = .clear
 
+        // 每次重建 cell 都按 Modem 当前频段刷新一次高亮
+        updateModeButtonAppearance()
+
         modeButtonStack.removeFromSuperview()
         cell.contentView.addSubview(modeButtonStack)
 
@@ -1086,6 +1089,79 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             subtitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: 6),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -6)
         ])
+    }
+
+    /// 当前生效的预设模式（按 Modem 实际频段判断）
+    ///
+    /// 判定方式：把两个预设的 4G / 5G 频段与 `activeBands` 逐个比对，
+    /// 完全一致的那个就是「当前模式」；两个都不一致（例如手动勾选过、
+    /// 或点了恢复默认）就返回 nil，两个按钮都不高亮。
+    ///
+    /// 注意要和设备实际支持的频段取交集后再比：
+    /// 写入 Modem 时就是 `预设 ∩ 支持`，不支持的频段本来就不会被写进去。
+    private func currentPresetMode() -> BandPresetMode? {
+        func bands(of dict: [String: Set<Int>], for rat: BandRadioAccessTechnology) -> Set<Int>? {
+            for (key, values) in dict where BandRadioAccessTechnology.from(key: key) == rat {
+                return values
+            }
+            return nil
+        }
+
+        guard let activeNR = bands(of: activeBands, for: .NR),
+              let activeLTE = bands(of: activeBands, for: .LTE) else {
+            return nil
+        }
+
+        let supportedNR = bands(of: supportedBands, for: .NR) ?? []
+        let supportedLTE = bands(of: supportedBands, for: .LTE) ?? []
+
+        let candidates: [BandPresetMode] = [.speed, .compatible]
+        for mode in candidates {
+            let expectedNR = supportedNR.isEmpty ? mode.nrBands : mode.nrBands.intersection(supportedNR)
+            let expectedLTE = supportedLTE.isEmpty ? mode.lteBands : mode.lteBands.intersection(supportedLTE)
+
+            guard !expectedNR.isEmpty, !expectedLTE.isEmpty else {
+                continue
+            }
+
+            if activeNR == expectedNR && activeLTE == expectedLTE {
+                return mode
+            }
+        }
+
+        return nil
+    }
+
+    /// 指定预设当前是否生效
+    private func isPresetModeActive(_ mode: BandPresetMode) -> Bool {
+        guard let current = currentPresetMode() else {
+            return false
+        }
+        switch (current, mode) {
+        case (.speed, .speed), (.compatible, .compatible):
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 刷新两个模式按钮的高亮：当前生效的那个显示为淡蓝色
+    private func updateModeButtonAppearance() {
+        applyModeButtonStyle(speedModeButton, isActive: isPresetModeActive(.speed))
+        applyModeButtonStyle(compatibleModeButton, isActive: isPresetModeActive(.compatible))
+    }
+
+    private func applyModeButtonStyle(_ button: UIButton, isActive: Bool) {
+        if isActive {
+            // 淡蓝色底 + 蓝色描边，和未选中的灰白按钮一眼能分开
+            button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.15)
+            button.layer.borderWidth = 1.5
+            button.layer.borderColor = UIColor.systemBlue.withAlphaComponent(0.55).cgColor
+        } else {
+            button.backgroundColor = .secondarySystemGroupedBackground
+            button.layer.borderWidth = 1
+            button.layer.borderColor = UIColor.separator.cgColor
+        }
     }
 
     /// 点击「极速模式」：立即生效，不弹窗

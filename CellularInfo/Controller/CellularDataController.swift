@@ -30,6 +30,25 @@ class CellularDataController {
             replayStateLock.unlock()
         }
     }
+
+    /// 巡检纠正的冷却截止时间
+    ///
+    /// 判定收紧（要求「只有 LTE」/「只有 NR」）之后，如果 Modem 读数一直不稳定，
+    /// 巡检会每 5 秒纠正一次、每次都触发重新注册，比不纠正还糟。
+    /// 所以两次巡检纠正之间至少隔一段时间。
+    private var _watchdogCooldownUntil: Date = .distantPast
+    private var watchdogCooldownUntil: Date {
+        get {
+            replayStateLock.lock()
+            defer { replayStateLock.unlock() }
+            return _watchdogCooldownUntil
+        }
+        set {
+            replayStateLock.lock()
+            _watchdogCooldownUntil = newValue
+            replayStateLock.unlock()
+        }
+    }
     
     private lazy var coreTelephonyCompatibleController: CoreTelephonyCompatibleController? = {
         if #available(iOS 15.0, *) {
@@ -6843,14 +6862,19 @@ class CellularDataController {
             return true
         }
 
-        // 目标是仅 4G：当前在 LTE 上就算满足
+        // 目标是仅 4G：当前必须**只有** LTE。
+        // 只判断「含 LTE」是不够的：CommCenter 被写频段触发重新评估后，
+        // 可能把 selection 改成自动 / 双模（同时含 LTE 和 NR），
+        // 这时基带会直接驻留 5G —— 也就是用户看到的「跳到 5G 断网，过一会才跳回 4G」。
+        // 所以必须要求「含 LTE 且不含 NR」，一旦被放开就立刻纠正。
         if target.selection.contains("LTE") {
-            return current.selection.contains("LTE")
+            return current.selection.contains("LTE") && !current.selection.contains("NR")
         }
 
-        // 目标是仅 5G：NR / NRStandAlone / NRNonStandAlone 都算满足
+        // 目标是仅 5G：NR / NRStandAlone / NRNonStandAlone 都算，
+        // 同样要求不能同时含 LTE。
         if target.selection.contains("NR") {
-            return current.selection.contains("NR")
+            return current.selection.contains("NR") && !current.selection.contains("LTE")
         }
 
         return current.selection == target.selection
@@ -6951,28 +6975,33 @@ class CellularDataController {
             return
         }
 
-        // ⚠️ 首次复查不要早于 1 秒：
-        // 写完 fActiveBands 后 CommCenter 会立刻开始重新评估 / 重新注册，
-        // 这段时间里读到的网络模式可能只是**瞬态**，并不是真的被覆盖。
-        // 0.35 秒就去复查会把瞬态当成漂移、再写一次 Modem，
-        // 于是「点一下按钮」变成两次重新注册，断网时间被明显拉长。
-        // 延后到 1.2 秒让瞬态先收敛，真漂移照样能纠正，只是晚了不到 1 秒。
+        // ⚠️ 复查要**密而早**：
+        // 实测现象是「写完频段 → 基带跳到 5G → 断网 → 过一会才跳回 4G」。
+        // 跳 5G 的窗口越短，体感越接近「没断网」，所以第一轮就要尽早发现并纠正。
+        // 之前把首轮延到 1.2 秒，反而把这个窗口拉长了（用户反馈「过一会才跳回 4G」）。
+        //
+        // 同时给纠正写入设**预算**，避免读数一直不稳定时无限重写、
+        // 每次写入都触发一次重新注册（那会比不纠正更糟）。
         if NetworkModeLockUtils.shared.loadLock(slotID: slotID) != nil {
             // 有显式锁定：长时间观察，覆盖出现得再晚也能纠正
             scheduleNetworkModeReplay(slotID: slotID, fallback: nil,
-                                      delays: [1.2, 2.5, 5.0, 10.0, 20.0])
+                                      delays: [0.2, 0.5, 1.0, 2.0, 4.0, 8.0, 20.0],
+                                      budget: 4)
         } else {
             // 没有显式锁定：只做短时间兜底，沿用写频段前读到的值
             scheduleNetworkModeReplay(slotID: slotID, fallback: saved,
-                                      delays: [1.2, 2.5])
+                                      delays: [0.2, 0.5, 1.0],
+                                      budget: 2)
         }
     }
 
     /// - Parameter fallback: 没有落盘锁定值时使用的目标模式；为 nil 时只认落盘值
+    /// - Parameter budget: 本条重放链最多允许做几次纠正写入，用完只观察不再写
     @available(iOS 14.0, *)
     private func scheduleNetworkModeReplay(slotID: Int,
                                            fallback: (selection: String, preferred: String)?,
-                                           delays: [TimeInterval]) {
+                                           delays: [TimeInterval],
+                                           budget: Int = 4) {
         guard let delay = delays.first else {
             return
         }
@@ -7002,13 +7031,23 @@ class CellularDataController {
             if let current = self.getSlotNetworkModeRaw(slotID: slotID),
                self.isNetworkModeSatisfied(current: current, target: target) {
                 // 本轮一致，不用写；但**继续观察**，后面可能还会被覆盖
-                self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback, delays: remaining)
+                self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback,
+                                               delays: remaining, budget: budget)
                 return
             }
 
-            NSLog("[CellularBands]<NetMode> drift detected at %.2fs, re-applying %@", delay, target.selection)
+            guard budget > 0 else {
+                NSLog("[CellularBands]<NetMode> drift at %.2fs but write budget exhausted, keep observing", delay)
+                self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback,
+                                               delays: remaining, budget: budget)
+                return
+            }
+
+            NSLog("[CellularBands]<NetMode> drift detected at %.2fs, re-applying %@ (budget %d)",
+                  delay, target.selection, budget - 1)
             _ = self.writeNetworkMode(slotID: slotID, mode: target)
-            self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback, delays: remaining)
+            self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback,
+                                           delays: remaining, budget: budget - 1)
         }
     }
 
@@ -7029,12 +7068,18 @@ class CellularDataController {
             return false
         }
 
+        // 冷却期内不纠正：读数不稳定时反复写只会不停触发重新注册
+        if Date() < watchdogCooldownUntil {
+            return false
+        }
+
         if let current = getSlotNetworkModeRaw(slotID: slotID),
            isNetworkModeSatisfied(current: current, target: locked) {
             return false
         }
 
         NSLog("[CellularBands]<NetMode> watchdog: drift detected, re-applying %@", locked.selection)
+        watchdogCooldownUntil = Date().addingTimeInterval(15)
         return writeNetworkMode(slotID: slotID, mode: locked)
     }
 
