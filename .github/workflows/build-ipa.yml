@@ -86,12 +86,21 @@ jobs:
           ls "$SDK_DIR"
 
       # Theos 在 CI 上需要 ldid 做签名（TrollStore 应用依赖特殊 entitlements）
+      #
+      # 坑：macos-15-intel 上 brew 装 ldid 会顺带升级 openssl@3，
+      # 而 /usr/local/bin/openssl 已被 openssl@1.1 占用 → brew link 失败、整个 step 退出码 1。
+      # 但 ldid 本身其实已经装好了，所以这里：
+      #   1) 先解掉 openssl@1.1 的链接冲突；
+      #   2) brew install 失败也不让 step 挂掉；
+      #   3) 最后确认 ldid 真的能跑，跑不起来才报错。
       - name: Install ldid
         run: |
           if ! command -v ldid >/dev/null 2>&1; then
-            brew install ldid
+            brew unlink openssl@1.1 >/dev/null 2>&1 || true
+            brew install ldid || true
+            command -v ldid >/dev/null 2>&1 || brew link --overwrite ldid || true
           fi
-          ldid -v || true
+          ldid -v
 
       # 解析 SPM 依赖（ZIPFoundation），预热缓存
       - name: Resolve Swift packages
