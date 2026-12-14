@@ -319,10 +319,40 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
         // 刷新数据
         reloadData()
+
+        // 界面在前台时定时巡检网络模式，
+        // 兜住「写完频段很久之后才被 CommCenter 覆盖」的情况。
+        startNetworkModeWatchdog()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopNetworkModeWatchdog()
     }
 
     deinit {
+        stopNetworkModeWatchdog()
         NotificationCenter.default.removeObserver(self)
+    }
+
+    /// 网络模式巡检定时器
+    private var networkModeWatchdog: Timer?
+
+    /// 启动巡检：每 5 秒检查一次网络模式是否被系统改掉
+    private func startNetworkModeWatchdog() {
+        stopNetworkModeWatchdog()
+
+        networkModeWatchdog = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            _ = self.cellularDataController.enforceNetworkModeLock(slotID: self.slotID)
+        }
+    }
+
+    private func stopNetworkModeWatchdog() {
+        networkModeWatchdog?.invalidate()
+        networkModeWatchdog = nil
     }
     
     /// 关闭界面
@@ -338,6 +368,8 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
     /// CellularDataController 数据发生变化
     @objc private func onCellularDataRefresh() {
         reloadData()
+        // 数据刷新往往意味着 CommCenter 刚做过一轮重评估，顺手把网络模式纠正回来
+        _ = cellularDataController.enforceNetworkModeLock(slotID: slotID)
     }
 
     /// 用户点击右上角刷新按钮

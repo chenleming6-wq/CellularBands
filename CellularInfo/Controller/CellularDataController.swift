@@ -6809,21 +6809,37 @@ class CellularDataController {
     /// 写完频段后延迟重放网络模式
     ///
     /// 写 `fActiveBands` 会让 CommCenter **异步**重新评估网络模式，
-    /// 紧接着写回去的模式很可能被它覆盖掉，所以隔一会儿再确认一次。
+    /// 紧接着写回去的模式很可能被它覆盖掉。
     ///
-    /// 每一轮先读当前模式：已经是我们想要的值就停止后续重放，
-    /// 避免用户在这之后手动改了模式、又被我们改回去。
+    /// 关键点：**覆盖发生的时间不固定**——有时立刻覆盖，
+    /// 有时在重新注册完成之后（5～15 秒）才覆盖。
+    /// 所以这里**不能在某一轮读到正确值后就提前停止**，
+    /// 必须一直观察到最后一个时间点，否则就会出现「偶尔失效」。
+    ///
+    /// 每一轮都以「已落盘的锁定值」为准：
+    /// - 用户中途在 App 里换了模式 → 后续重放按新值执行；
+    /// - 用户选了「自动」（锁定值被清除）→ 重放立即停止。
     @available(iOS 14.0, *)
     private func replayNetworkMode(slotID: Int, saved: (selection: String, preferred: String)) {
         guard !saved.selection.isEmpty else {
             return
         }
-        scheduleNetworkModeReplay(slotID: slotID, saved: saved, delays: [0.35, 1.0, 2.0])
+
+        if NetworkModeLockUtils.shared.loadLock(slotID: slotID) != nil {
+            // 有显式锁定：长时间观察，覆盖出现得再晚也能纠正
+            scheduleNetworkModeReplay(slotID: slotID, fallback: nil,
+                                      delays: [0.35, 1.0, 2.5, 5.0, 10.0, 20.0])
+        } else {
+            // 没有显式锁定：只做短时间兜底，沿用写频段前读到的值
+            scheduleNetworkModeReplay(slotID: slotID, fallback: saved,
+                                      delays: [0.35, 1.0, 2.0])
+        }
     }
 
+    /// - Parameter fallback: 没有落盘锁定值时使用的目标模式；为 nil 时只认落盘值
     @available(iOS 14.0, *)
     private func scheduleNetworkModeReplay(slotID: Int,
-                                           saved: (selection: String, preferred: String),
+                                           fallback: (selection: String, preferred: String)?,
                                            delays: [TimeInterval]) {
         guard let delay = delays.first else {
             return
@@ -6835,16 +6851,51 @@ class CellularDataController {
                 return
             }
 
-            if let current = self.getSlotNetworkModeRaw(slotID: slotID),
-               current.selection == saved.selection,
-               current.preferred == saved.preferred {
-                NSLog("[CellularBands]<NetMode> mode already %@, stop replay", saved.selection)
+            // 每轮都重新取目标值：用户中途改过就按新值，选了自动就停
+            let target: (selection: String, preferred: String)
+            if let locked = NetworkModeLockUtils.shared.loadLock(slotID: slotID) {
+                target = locked
+            } else if let fallback {
+                target = fallback
+            } else {
+                NSLog("[CellularBands]<NetMode> lock cleared, stop replay")
                 return
             }
 
-            _ = self.writeNetworkMode(slotID: slotID, mode: saved)
-            self.scheduleNetworkModeReplay(slotID: slotID, saved: saved, delays: remaining)
+            if let current = self.getSlotNetworkModeRaw(slotID: slotID),
+               current.selection == target.selection,
+               current.preferred == target.preferred {
+                // 本轮一致，不用写；但**继续观察**，后面可能还会被覆盖
+                self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback, delays: remaining)
+                return
+            }
+
+            NSLog("[CellularBands]<NetMode> drift detected at %.2fs, re-applying %@", delay, target.selection)
+            _ = self.writeNetworkMode(slotID: slotID, mode: target)
+            self.scheduleNetworkModeReplay(slotID: slotID, fallback: fallback, delays: remaining)
         }
+    }
+
+    /// 巡检：发现网络模式被系统改掉，就按落盘的锁定值改回来
+    ///
+    /// 供界面定时调用，用来兜住「写频段很久之后才被覆盖」的情况。
+    ///
+    /// - Returns: 是否发生了纠正写入
+    @available(iOS 14.0, *)
+    @discardableResult
+    func enforceNetworkModeLock(slotID: Int) -> Bool {
+        guard let locked = NetworkModeLockUtils.shared.loadLock(slotID: slotID) else {
+            return false
+        }
+
+        if let current = getSlotNetworkModeRaw(slotID: slotID),
+           current.selection == locked.selection,
+           current.preferred == locked.preferred {
+            return false
+        }
+
+        NSLog("[CellularBands]<NetMode> watchdog: drift detected, re-applying %@", locked.selection)
+        return writeNetworkMode(slotID: slotID, mode: locked)
     }
 
     /// 恢复卡槽的卡的默认频段设置：恢复所有频段
