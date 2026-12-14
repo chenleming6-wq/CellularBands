@@ -105,6 +105,24 @@ jobs:
           command -v ldid
           ldid -v || true
 
+      - name: Auto version
+        run: |
+          # 版本号自动递增，不再写死 1.1.2：
+          #   短版本 = 1.1.<GITHUB_RUN_NUMBER>   每次 push / 手动触发都会 +1
+          #   构建号 = <GITHUB_RUN_NUMBER>
+          # 同时改三处，保证「文件名 / 安装后显示 / App 内版本说明」完全一致：
+          #   1) Makefile 的 BUILD_VERSION（决定 packages/*.tipa 与 dSYM 的文件名）
+          #   2) project.pbxproj 的 MARKETING_VERSION（CFBundleShortVersionString）
+          #   3) project.pbxproj 的 CURRENT_PROJECT_VERSION（CFBundleVersion）
+          VERSION="1.1.${GITHUB_RUN_NUMBER}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i '' "s/^BUILD_VERSION = .*/BUILD_VERSION = \"$VERSION\"/" Makefile
+          sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = $VERSION;/g" CellularInfo.xcodeproj/project.pbxproj
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" CellularInfo.xcodeproj/project.pbxproj
+          echo "auto version -> $VERSION (build ${GITHUB_RUN_NUMBER})"
+          grep -n "^BUILD_VERSION" Makefile
+          grep -m2 "MARKETING_VERSION" CellularInfo.xcodeproj/project.pbxproj
+
       # 解析 SPM 依赖（ZIPFoundation），预热缓存
       - name: Resolve Swift packages
         run: |

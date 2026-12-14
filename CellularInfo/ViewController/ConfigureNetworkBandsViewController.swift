@@ -534,8 +534,16 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
 
     // MARK: - 版本说明
 
-    /// 版本说明固定文案
-    private static let versionNote = "陈乐明开发设计🤣仅供娱乐"
+    /// 版本说明文案：固定署名 + 当前安装包的真实版本号
+    ///
+    /// 版本号不再写死：CI 每次构建都会把 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`
+    /// 改成自增值（见 workflows/build-ipa.yml 的 Auto version 步骤），
+    /// 这里直接从 Info.plist 读，装哪个包就显示哪个版本。
+    private static var versionNote: String {
+        let short = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "-"
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "-"
+        return "陈乐明开发设计🤣仅供娱乐\n版本 \(short)（build \(build)）"
+    }
 
     /// 导航栏 info 按钮：弹出固定文案
     @objc private func onClickVersionInfo() {
