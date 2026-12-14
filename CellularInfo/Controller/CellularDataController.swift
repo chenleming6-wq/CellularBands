@@ -6756,13 +6756,15 @@ class CellularDataController {
                         values = []
                         NSLog("[CellularBands]<BandPreset> RAT %@ disabled by preset (all bands off)", ratKey)
                     } else {
-                        values = allowed.intersection(supported)
-                        if values.isEmpty {
+                        let intersected = allowed.intersection(supported)
+                        if intersected.isEmpty {
                             // ⚠️ 目标频段和设备支持列表**交集为空**时**绝对不能写空集合**：
                             // 写空 = 把这个制式整个关掉，例如 4G 被写空就直接无服务。
                             // 宁可「限制没生效」也要保住上网能力，所以退回全部支持频段。
                             values = supported
                             NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, fallback to all supported", ratKey)
+                        } else {
+                            values = intersected
                         }
                     }
                 }
