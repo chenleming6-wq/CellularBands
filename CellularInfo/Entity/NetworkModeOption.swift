@@ -22,11 +22,19 @@ enum NetworkModeOption: CaseIterable, Equatable {
     /// 写入 Modem 用的 selection 常量
     ///
     /// - 仅 4G：硬性只留 LTE。
-    /// - 仅 5G：**不能用 `kCTRegistrationRATSelectionNR`**。
-    ///   那个是「纯 5G（SA+NSA）」掩码，会把 4G 锚点一起禁掉；
-    ///   在 NSA 组网或 SA 未开通的地方，基带找不到可注册的小区，直接表现为**无服务**。
-    ///   所以这里用 `Dual`（4G + 5G 都允许），再用 preferred 把 5G 顶到前面，
-    ///   效果是「优先 5G、没 5G 时回落 4G」，不会无服务。
+    /// - 仅 5G：用 `Dual`（4G + 5G 都允许），靠频段限制把用户按在 5G 那套频段上。
+    ///
+    /// ⚠️ 这里踩过两次坑，都是**无服务**：
+    /// 1. `kCTRegistrationRATSelectionNR` 是「纯 5G（SA+NSA）」掩码，
+    ///    会把 4G 锚点一起禁掉；NSA 组网或 SA 未开通时基带找不到可注册的小区。
+    /// 2. `selection = Dual` 配 `preferred = NR` 是**非法组合**：
+    ///    preferred 不在 selection 允许的集合里，CommCenter 直接把这个掩码对判为无效，
+    ///    基带停在「没有可用 RAT」的状态 —— 表现同样是持续无服务，
+    ///    而且比第 1 种更难恢复（要点重启蜂窝数据才会好）。
+    ///
+    /// 所以「仅 5G」必须是**合法且自洽**的一对：selection = Dual，preferred 也 = Dual。
+    /// 代价是不能再强行把 5G 顶到首选位（那个「优先」正是无服务的来源），
+    /// 5G 驻留交给网络侧和频段限制，切完起不来由 ServiceGuard 自动回滚兜底。
     var selection: String {
         switch self {
         case .lteOnly:
@@ -36,13 +44,13 @@ enum NetworkModeOption: CaseIterable, Equatable {
         }
     }
 
-    /// preferred 与 selection 的配合见上
+    /// preferred 必须落在 selection 允许的集合内，否则整对掩码会被判无效（见上）
     var preferred: String {
         switch self {
         case .lteOnly:
             return "kCTRegistrationRATSelectionLTE"
         case .nrOnly:
-            return "kCTRegistrationRATSelectionNR"
+            return "kCTRegistrationRATSelectionDual"
         }
     }
 

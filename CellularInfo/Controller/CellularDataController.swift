@@ -6758,8 +6758,11 @@ class CellularDataController {
                     } else {
                         values = allowed.intersection(supported)
                         if values.isEmpty {
-                            // 设备一个目标频段都不支持，同样只能写空
-                            NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, writing empty set", ratKey)
+                            // ⚠️ 目标频段和设备支持列表**交集为空**时**绝对不能写空集合**：
+                            // 写空 = 把这个制式整个关掉，例如 4G 被写空就直接无服务。
+                            // 宁可「限制没生效」也要保住上网能力，所以退回全部支持频段。
+                            values = supported
+                            NSLog("[CellularBands]<BandPreset> RAT %@ supports none of the target bands, fallback to all supported", ratKey)
                         }
                     }
                 }
@@ -6840,7 +6843,10 @@ class CellularDataController {
         // 记住用户点的是哪个预设：切换「仅 4G / 仅 5G」时要把它补写到新制式上
         savePresetChoice(slotID: slotID, mode: mode)
 
-        return applyActiveBands(slotID: slotID) { rat in
+        // 写之前先留一份「能上网」的配置，写完起看护；万一写死了自动回滚
+        let hadService = captureLastGoodBeforeWrite(slotID: slotID)
+
+        let applied = applyActiveBands(slotID: slotID) { rat in
             switch rat {
             case .NR:
                 // 仅 4G 锁定时**把 5G 频段整个关掉**。
@@ -6868,6 +6874,14 @@ class CellularDataController {
                 return .set([])
             }
         }
+
+        if applied != nil {
+            startServiceGuard(slotID: slotID,
+                              reason: "preset \(mode.title)",
+                              priorService: hadService)
+        }
+
+        return applied
     }
 
     /// 按网络模式锁定处理「另一个制式」的频段（没选过预设时用）
@@ -6917,7 +6931,10 @@ class CellularDataController {
     /// - Returns: 是否写入成功
     @available(iOS 14.0, *)
     @discardableResult
-    func applyCustomActiveBands(slotID: Int, activeBands: [String: Set<Int>], clearPreset: Bool = true) -> Bool {
+    func applyCustomActiveBands(slotID: Int,
+                                activeBands: [String: Set<Int>],
+                                clearPreset: Bool = true,
+                                startGuard: Bool = true) -> Bool {
         guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
                 ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
             return false
@@ -6927,6 +6944,9 @@ class CellularDataController {
         // 优先用用户显式锁定的模式（落盘值），没有才退回读取。
         let previousMode = NetworkModeLockUtils.shared.loadLock(slotID: slotID)
             ?? getSlotNetworkModeRaw(slotID: slotID)
+
+        // 写之前留一份「能上网」的配置，写完起看护
+        let hadService = startGuard ? captureLastGoodBeforeWrite(slotID: slotID) : false
 
         do {
             let bandInfo = try coreTelephonyController.getSlotBandInfo(context: context)
@@ -6965,6 +6985,11 @@ class CellularDataController {
                 NSLog("[CellularBands]<NetMode> cannot read current network mode, skip restore")
             }
 
+            // 手动勾选也可能把网络写死（勾到了本地没覆盖的频段），同样要看护
+            if startGuard {
+                startServiceGuard(slotID: slotID, reason: "band toggle", priorService: hadService)
+            }
+
             return true
         } catch {
             NSLog("[CellularBands]<BandToggle> write failed for slot %d: %@", slotID, error.localizedDescription)
@@ -6984,33 +7009,47 @@ class CellularDataController {
     @discardableResult
     func setNetworkModeLock(slotID: Int, option: NetworkModeOption) -> Bool {
         let mode = (selection: option.selection, preferred: option.preferred)
+        let hadService = hasRegisteredService(slotID: slotID)
 
-        // 已经是目标模式就不重写，避免无谓的重新注册（短暂断网）
-        let success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
-        guard success else {
-            return false
-        }
-
+        // 先把锁定值落盘（只写 plist，不碰 Modem）：
+        // 下面写频段时要按**新**锁定值决定关掉哪个制式，
+        // 顺序反了会出现「切成仅 5G，5G 频段却按旧的仅 4G 规则被关掉」。
         NetworkModeLockUtils.shared.saveLock(slotID: slotID,
                                              selection: option.selection,
                                              preferred: option.preferred)
-        replayNetworkMode(slotID: slotID, saved: mode)
 
-        // 频段层面也要跟上：只锁 RAT 掩码的话，基带可能仍然驻留在另一个制式上
-        // （截图：选仅 5G、5G 频段也都勾上了，状态栏却还是 4G / B3）。
+        // 频段先写：掩码最后写，两种改动才不会互相覆盖；中间也不会多一次重新注册。
         // - 选过预设 → 按预设写频段（仅 4G 额外关掉 5G）；
         // - 没选过预设 → 只处理「另一个制式」（仅 4G 关 5G；仅 5G 保留 4G 兜底）。
         //
-        // ⚠️ 这里**不再额外补写掩码**：
+        // ⚠️ 这里**不额外补写掩码**：
         // 之前为了把基带推到 5G，在写完频段后又补写一次掩码、2.5 秒再「踢」一次，
         // 结果连续三次写入把 CommCenter 卡在反复重新注册上，表现为整段无服务。
-        // 现在只做一次频段写入 + 一次必要的模式恢复，剩下的交给重放观察。
+        // 现在只做一次频段写入 + 一次掩码写入。
         if let preset = loadPresetChoice(slotID: slotID) {
             if let appliedBands = applyBandPreset(slotID: slotID, mode: preset) {
                 BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
             }
         } else if let appliedBands = enforceBandBlockForNetworkLock(slotID: slotID) {
             BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
+        }
+
+        // 掩码最后写。已经符合目标就跳过，避免多一次重新注册
+        let success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
+        guard success else {
+            // 掩码没写进去就别留一条假锁定，否则界面显示已锁定、实际没有
+            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
+            NSLog("[CellularBands]<NetMode> mask write failed, lock cleared")
+            return false
+        }
+
+        replayNetworkMode(slotID: slotID, saved: mode)
+
+        // 没选过预设时上面那条路不会起看护，这里补一条
+        if loadPresetChoice(slotID: slotID) == nil {
+            startServiceGuard(slotID: slotID,
+                              reason: "mode \(option.title)",
+                              priorService: hadService)
         }
 
         return true
@@ -7054,6 +7093,230 @@ class CellularDataController {
                     completion(true, "蜂窝网络服务已重启，锁定已重新应用")
                 }
             }
+        }
+    }
+
+    // MARK: - 切换后服务看护（无服务自动回滚）
+
+    /// 看护结果通知：userInfo["message"] 是给用户看的文案
+    ///
+    /// 只在「切换后网络一直起不来、已经自动回滚」时发，
+    /// 正常恢复不发，避免刷屏。
+    static let serviceGuardNotificationName = Notification.Name("CellularInfoServiceGuardUpdated")
+
+    /// 上一次「有服务」时的完整频段配置 + 网络模式
+    ///
+    /// 切换把基带写死（无服务）时，回滚就靠这份配置 —— 它是**实测能注册上**的那一套，
+    /// 比「全开」更稳妥：全开只是把所有频段放开，网络模式可能还停在坏组合上。
+    private let lastGoodManager = PlistManagerUtils.instance(for: "CellularInfoLastGood")
+
+    private func lastGoodBandsKey(for slotID: Int) -> String {
+        return "BandsSlot\(slotID)"
+    }
+
+    private func lastGoodModeKey(for slotID: Int) -> String {
+        return "ModeSlot\(slotID)"
+    }
+
+    /// 看护令牌：同一个卡槽重复切换时，老的那条看护链自动失效
+    private let guardStateLock = NSLock()
+    private var guardTokenCounter = 0
+    private var guardTokens: [Int: Int] = [:]
+
+    /// 卡槽当前是否真的注册上了网络（2G / 3G / 4G / 5G 都算）
+    func hasRegisteredService(slotID: Int) -> Bool {
+        switch getSlotActualGeneration(slotID: slotID) {
+        case ._2G, ._3G, ._4G, ._5G:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 读一份 Modem 当前的频段配置（原始 RAT key），只读不写
+    private func readRawActiveBands(slotID: Int) -> [String: Set<Int>]? {
+        guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
+                ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
+            return nil
+        }
+
+        guard let bandInfo = try? coreTelephonyController.getSlotBandInfo(context: context),
+              let active = bandInfo.fActiveBands as? [String: Any] else {
+            return nil
+        }
+
+        var result: [String: Set<Int>] = [:]
+        for (key, raw) in active {
+            result[key] = normalizedBandSet(raw) ?? []
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    /// 把「当前这套能上网的配置」记为已知可用（只在有服务时调用）
+    private func saveLastGoodConfig(slotID: Int) {
+        guard hasRegisteredService(slotID: slotID),
+              let bands = readRawActiveBands(slotID: slotID) else {
+            return
+        }
+
+        var dict: [String: Any] = [:]
+        for (key, values) in bands {
+            dict[key] = values.sorted()
+        }
+        lastGoodManager.setDictionary(key: lastGoodBandsKey(for: slotID), value: dict)
+
+        if let mode = NetworkModeLockUtils.shared.loadLock(slotID: slotID) ?? getSlotNetworkModeRaw(slotID: slotID) {
+            lastGoodManager.setString(key: lastGoodModeKey(for: slotID),
+                                      value: mode.selection + "|" + mode.preferred)
+        }
+        lastGoodManager.commit()
+    }
+
+    private func loadLastGoodBands(slotID: Int) -> [String: Set<Int>]? {
+        let dict = lastGoodManager.getDictionary(key: lastGoodBandsKey(for: slotID), defaultValue: [:])
+        guard !dict.isEmpty else {
+            return nil
+        }
+
+        var result: [String: Set<Int>] = [:]
+        for (key, raw) in dict {
+            result[key] = normalizedBandSet(raw) ?? []
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    /// 写 Modem **之前**调用：把当前这套「实测能上网」的配置记下来当回滚目标
+    ///
+    /// - Returns: 写之前是否有服务。没有服务就不用看护了 —— 本来就没网，
+    ///   分不清是切换写坏的还是本来就弱覆盖，贸然回滚反而添乱。
+    @available(iOS 14.0, *)
+    @discardableResult
+    func captureLastGoodBeforeWrite(slotID: Int) -> Bool {
+        let hadService = hasRegisteredService(slotID: slotID)
+        if hadService {
+            saveLastGoodConfig(slotID: slotID)
+        } else {
+            NSLog("[CellularBands]<Guard> no service before write, skip snapshot")
+        }
+        return hadService
+    }
+
+    /// 切换频段 / 网络模式之后盯一段时间服务状态
+    ///
+    /// 写 Modem 必然触发一轮重新注册，正常情况下几秒就回来；
+    /// 但如果写进去的组合本地根本注册不上（比如频段限制到了一个没覆盖的集合），
+    /// 基带会**一直**停在无服务，只能靠重启蜂窝数据才恢复。
+    ///
+    /// 所以每次切换都起一条看护链：
+    /// - 前 12 秒内恢复 → 记一次「已知可用」配置，悄悄结束；
+    /// - 12 秒还没恢复 → 自动回滚到切换前那套配置；
+    /// - 再等 8 秒仍然无服务 → 连网络模式锁定一起解除，彻底回到自动。
+    ///
+    /// - Parameter reason: 仅用于日志，标明是哪次操作触发
+    /// - Parameter priorService: 切换前是否有服务（由 `captureLastGoodBeforeWrite` 提供）
+    @available(iOS 14.0, *)
+    func startServiceGuard(slotID: Int, reason: String, priorService: Bool) {
+        guard priorService else {
+            NSLog("[CellularBands]<Guard> skip: no service before %@, nothing to protect", reason)
+            return
+        }
+
+        let token = nextGuardToken(slotID: slotID)
+        NSLog("[CellularBands]<Guard> watching service after %@ (token %d)", reason, token)
+        pollServiceGuard(slotID: slotID, token: token, reason: reason, round: 0)
+    }
+
+    private func nextGuardToken(slotID: Int) -> Int {
+        guardStateLock.lock()
+        defer { guardStateLock.unlock() }
+        guardTokenCounter += 1
+        guardTokens[slotID] = guardTokenCounter
+        return guardTokenCounter
+    }
+
+    private func isGuardTokenAlive(slotID: Int, token: Int) -> Bool {
+        guardStateLock.lock()
+        defer { guardStateLock.unlock() }
+        return guardTokens[slotID] == token
+    }
+
+    private func finishGuard(slotID: Int, token: Int) {
+        guardStateLock.lock()
+        if guardTokens[slotID] == token {
+            guardTokens[slotID] = nil
+        }
+        guardStateLock.unlock()
+    }
+
+    /// 每 2 秒看一次，最多 6 次（12 秒）
+    private func pollServiceGuard(slotID: Int, token: Int, reason: String, round: Int) {
+        let maxRounds = 6
+
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard let self, self.isGuardTokenAlive(slotID: slotID, token: token) else {
+                return
+            }
+
+            switch self.getSlotActualGeneration(slotID: slotID) {
+            case .noService, .unknown:
+                // unknown = 读不到（通常正在重新注册），继续观察
+                if round + 1 < maxRounds {
+                    self.pollServiceGuard(slotID: slotID, token: token, reason: reason, round: round + 1)
+                } else {
+                    self.rollbackServiceGuard(slotID: slotID, token: token, reason: reason)
+                }
+            default:
+                NSLog("[CellularBands]<Guard> service back after %@ (round %d)", reason, round + 1)
+                self.saveLastGoodConfig(slotID: slotID)
+                self.finishGuard(slotID: slotID, token: token)
+            }
+        }
+    }
+
+    private func rollbackServiceGuard(slotID: Int, token: Int, reason: String) {
+        NSLog("[CellularBands]<Guard> still no service after %@, rolling back", reason)
+
+        // 第一步：频段恢复成切换前「实测能上网」的那一套，制式锁定先保留
+        var rolledBack = false
+        if let lastGood = loadLastGoodBands(slotID: slotID) {
+            rolledBack = applyCustomActiveBands(slotID: slotID,
+                                                activeBands: lastGood,
+                                                clearPreset: true,
+                                                startGuard: false)
+        }
+        if !rolledBack {
+            _ = restoreSlotActiveBand(slotID: slotID)
+        }
+        postGuardMessage("网络没恢复，已自动回滚频段")
+
+        // 第二步：再等 8 秒，仍然无服务就解除制式锁定，彻底回到自动
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8.0) { [weak self] in
+            guard let self, self.isGuardTokenAlive(slotID: slotID, token: token) else {
+                return
+            }
+
+            guard self.getSlotActualGeneration(slotID: slotID) == .noService else {
+                self.saveLastGoodConfig(slotID: slotID)
+                self.finishGuard(slotID: slotID, token: token)
+                return
+            }
+
+            NSLog("[CellularBands]<Guard> rollback not enough, restoring automatic mode")
+            NetworkModeLockUtils.shared.clearLock(slotID: slotID)
+            let automatic = (selection: "kCTRegistrationRATSelectionAutomatic",
+                             preferred: "kCTRegistrationRATSelectionAutomatic")
+            _ = self.writeNetworkMode(slotID: slotID, mode: automatic)
+            _ = self.restoreSlotActiveBand(slotID: slotID)
+            self.postGuardMessage("仍无服务，已恢复为自动模式")
+            self.finishGuard(slotID: slotID, token: token)
+        }
+    }
+
+    private func postGuardMessage(_ message: String) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: CellularDataController.serviceGuardNotificationName,
+                                            object: nil,
+                                            userInfo: ["message": message])
         }
     }
 
@@ -7158,10 +7421,14 @@ class CellularDataController {
             return current.selection.contains("LTE") && !current.selection.contains("NR")
         }
 
-        // 目标是「5G 优先」（Dual 掩码，允许回落 4G）：
-        // 当前是 Dual / 纯 NR 都算满足，不需要反复重写。
-        if target.preferred.contains("NR") {
-            return current.selection.contains("Dual") || current.selection.contains("NR")
+        // 目标是仅 5G（Dual/Dual，4G 兜底）：
+        // 只要当前**不是「纯 LTE」**就算满足 —— Dual / 纯 NR / 自动 都放行。
+        //
+        // 这里必须宽松：判定一旦偏严（比如要求必须读回 Dual），
+        // 重放链就会一遍遍重写掩码，每次重写都触发一次重新注册，
+        // 体感就是「切完模式之后反复断网 / 长时间无服务」。
+        if target.selection.contains("Dual") {
+            return !current.selection.contains("RATSelectionLTE")
         }
 
         return current.selection == target.selection

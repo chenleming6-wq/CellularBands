@@ -298,6 +298,23 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
             name: CellularDataController.cellularDataRefreshNotificationName,
             object: nil
         )
+
+        // 服务看护的回报：切换后网络起不来时会自动回滚，这里提示用户
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(onServiceGuardMessage(_:)),
+            name: CellularDataController.serviceGuardNotificationName,
+            object: nil
+        )
+    }
+
+    /// 服务看护回报（切换后无服务 → 已自动回滚 / 已恢复自动模式）
+    @objc private func onServiceGuardMessage(_ note: Notification) {
+        guard let message = note.userInfo?["message"] as? String else {
+            return
+        }
+        showToast(message: message)
+        reloadData(force: true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -1212,10 +1229,16 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         // 否则 IPCC 重载后这套组合会被 CommCenter 冲掉。
         BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
 
-        // 提示里带上「锁定值」和「基带实际驻留的制式」，
-        // 两者不一致就说明 CommCenter 把网络模式改掉了（也就是跳 5G 的那一瞬间）
+        // 提示里带上「锁定值」和「基带实际驻留的制式」。
+        // 刚写完 Modem 时基带正在重新注册，这一瞬间读到的必然是无服务，
+        // 直接显示「实际 无服务」会让人以为写坏了 ——
+        // 这时只报「重新注册中」，最终结果交给服务看护回报。
         let modeText = currentNetworkModeOption()?.title ?? "未锁定"
-        showToast(message: "\(mode.title) 已生效 · 锁定 \(modeText) · 实际 \(actualGenerationText())")
+        if cellularDataController.hasRegisteredService(slotID: slotID) {
+            showToast(message: "\(mode.title) 已生效 · 锁定 \(modeText) · 实际 \(actualGenerationText())")
+        } else {
+            showToast(message: "\(mode.title) 已生效 · 锁定 \(modeText) · 网络重新注册中…")
+        }
         reloadData(force: true)
     }
 
