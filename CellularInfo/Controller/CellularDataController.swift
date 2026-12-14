@@ -6690,32 +6690,27 @@ class CellularDataController {
     /// 不会出现「3G / 2G 仍然勾选」的情况。
     @available(iOS 14.0, *)
     func applyBandPreset(slotID: Int, mode: BandPresetMode) -> [String: Set<Int>]? {
-        // 锁定了「仅 4G / 仅 5G」时，**只改当前在用的那个制式**的频段，
-        // 其余制式一律不动：
-        // 正在用的制式之外的频段改动对用户没有意义，
-        // 反而会让 CommCenter 重新评估整个频段配置（表现为短暂断网）。
+        // 4G 与 5G 的频段**两个制式都按预设写**，保证模式完全生效；
+        // 上一版只写「当前在用的制式」，导致锁 4G 时 5G 频段没被锁，
+        // 实测断网也没有因此改善，所以恢复双制式。
+        //
+        // 锁定了「仅 4G / 仅 5G」时，3G / 2G 不动：
+        // RAT 锁定已经把它们排除在外，再写空集合只会多一次重新评估。
         let locked = getNetworkModeLock(slotID: slotID)
 
         return applyActiveBands(slotID: slotID) { rat in
-            if let locked {
-                switch (locked, rat) {
-                case (.lteOnly, .LTE):
-                    return .set(mode.lteBands)
-                case (.nrOnly, .NR):
-                    return .set(mode.nrBands)
-                default:
-                    return .keep
-                }
-            }
-
             switch rat {
             case .NR:
                 return .set(mode.nrBands)
             case .LTE:
                 return .set(mode.lteBands)
             default:
-                // 空集合 = 该制式全部关闭（3G / 2G）。
-                return .set([])
+                if locked == nil {
+                    // 未锁定制式：空集合 = 关闭该制式（3G / 2G），
+                    // 保证「只保留预设里那几个频段」。
+                    return .set([])
+                }
+                return .keep
             }
         }
     }
@@ -6992,14 +6987,20 @@ class CellularDataController {
             return
         }
 
+        // ⚠️ 首次复查不要早于 1 秒：
+        // 写完 fActiveBands 后 CommCenter 会立刻开始重新评估 / 重新注册，
+        // 这段时间里读到的网络模式可能只是**瞬态**，并不是真的被覆盖。
+        // 0.35 秒就去复查会把瞬态当成漂移、再写一次 Modem，
+        // 于是「点一下按钮」变成两次重新注册，断网时间被明显拉长。
+        // 延后到 1.2 秒让瞬态先收敛，真漂移照样能纠正，只是晚了不到 1 秒。
         if NetworkModeLockUtils.shared.loadLock(slotID: slotID) != nil {
             // 有显式锁定：长时间观察，覆盖出现得再晚也能纠正
             scheduleNetworkModeReplay(slotID: slotID, fallback: nil,
-                                      delays: [0.35, 1.0, 2.5, 5.0, 10.0, 20.0])
+                                      delays: [1.2, 2.5, 5.0, 10.0, 20.0])
         } else {
             // 没有显式锁定：只做短时间兜底，沿用写频段前读到的值
             scheduleNetworkModeReplay(slotID: slotID, fallback: saved,
-                                      delays: [0.35, 1.0, 2.0])
+                                      delays: [1.2, 2.5])
         }
     }
 
