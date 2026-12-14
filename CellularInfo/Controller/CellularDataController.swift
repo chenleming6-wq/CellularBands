@@ -6998,36 +6998,19 @@ class CellularDataController {
 
         // 频段层面也要跟上：只锁 RAT 掩码的话，基带可能仍然驻留在另一个制式上
         // （截图：选仅 5G、5G 频段也都勾上了，状态栏却还是 4G / B3）。
-        // - 选过预设 → 按预设写新制式的频段（仅 4G 额外关掉 5G）；
+        // - 选过预设 → 按预设写频段（仅 4G 额外关掉 5G）；
         // - 没选过预设 → 只处理「另一个制式」（仅 4G 关 5G；仅 5G 保留 4G 兜底）。
+        //
+        // ⚠️ 这里**不再额外补写掩码**：
+        // 之前为了把基带推到 5G，在写完频段后又补写一次掩码、2.5 秒再「踢」一次，
+        // 结果连续三次写入把 CommCenter 卡在反复重新注册上，表现为整段无服务。
+        // 现在只做一次频段写入 + 一次必要的模式恢复，剩下的交给重放观察。
         if let preset = loadPresetChoice(slotID: slotID) {
             if let appliedBands = applyBandPreset(slotID: slotID, mode: preset) {
                 BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
             }
         } else if let appliedBands = enforceBandBlockForNetworkLock(slotID: slotID) {
             BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
-        }
-
-        // 频段写完后再把 RAT 掩码补写一遍，让掩码成为最后生效的写入，
-        // 尽量促使基带按新模式重新驻留（仅 5G 时尤其需要）。
-        _ = writeNetworkMode(slotID: slotID, mode: mode)
-        replayNetworkMode(slotID: slotID, saved: mode)
-
-        // 仅 5G：基带常常写完掩码还赖在 4G 上。
-        // 2.5 秒后确认一次，如果实际驻留还不是 5G，就把掩码再踢一脚。
-        // 只踢这一次，不做循环重写，避免反复重新注册造成断网。
-        if option == .nrOnly {
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self,
-                      NetworkModeLockUtils.shared.loadLock(slotID: slotID) != nil else {
-                    return
-                }
-                guard self.getSlotActualGeneration(slotID: slotID) != ._5G else {
-                    return
-                }
-                NSLog("[CellularBands]<NetMode> still not on 5G after switch, kick rat selection")
-                _ = self.writeNetworkMode(slotID: slotID, mode: mode)
-            }
         }
 
         return true
