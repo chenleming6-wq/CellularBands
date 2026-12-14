@@ -6916,7 +6916,7 @@ class CellularDataController {
     /// - Returns: 是否写入成功
     @available(iOS 14.0, *)
     @discardableResult
-    func applyCustomActiveBands(slotID: Int, activeBands: [String: Set<Int>]) -> Bool {
+    func applyCustomActiveBands(slotID: Int, activeBands: [String: Set<Int>], clearPreset: Bool = true) -> Bool {
         guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
                 ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
             return false
@@ -6951,7 +6951,10 @@ class CellularDataController {
             try coreTelephonyController.setSlotActiveBandInfo(context: context, bandInfo: bandInfo)
 
             // 手动勾选过频段后，预设不再代表当前配置，切换网络模式时不要补写
-            clearPresetChoice(slotID: slotID)
+            // （重放落盘锁定时不希望清掉这个记忆，所以由调用方决定）
+            if clearPreset {
+                clearPresetChoice(slotID: slotID)
+            }
 
             // 写回网络模式：仅当原本有明确模式时恢复，避免凭空改动用户设置。
             if let previousMode {
@@ -7005,6 +7008,61 @@ class CellularDataController {
         }
 
         return true
+    }
+
+    // MARK: - 重启蜂窝网络服务
+
+    /// 重启蜂窝网络服务（CommCenter）
+    ///
+    /// 通过包内的 RootHelper 以 root 权限结束 CommCenter 进程，系统会自动把它拉起来，
+    /// 效果相当于开一次飞行模式：蜂窝数据中断几秒后恢复。
+    ///
+    /// CommCenter 重启后频段与网络模式会回到运营商默认值，
+    /// 所以等它起来之后按落盘的锁定重新应用一遍。
+    ///
+    /// - Parameter completion: 回到主线程回调（是否成功, 提示文案）
+    @available(iOS 14.0, *)
+    func restartCellularService(slotID: Int, completion: @escaping (Bool, String) -> Void) {
+        DispatchQueue.global().async {
+            let killed: Bool
+            do {
+                killed = try BaseBandServiceController.restartCommCenterService()
+            } catch {
+                DispatchQueue.main.async {
+                    completion(false, "重启失败：\(error.localizedDescription)")
+                }
+                return
+            }
+
+            guard killed else {
+                DispatchQueue.main.async {
+                    completion(false, "重启失败：未找到 CommCenter 进程")
+                }
+                return
+            }
+
+            // 等 CommCenter 重新起来再重放锁定
+            DispatchQueue.global().asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                self?.reapplyPersistedLocks(slotID: slotID)
+                DispatchQueue.main.async {
+                    completion(true, "蜂窝网络服务已重启，锁定已重新应用")
+                }
+            }
+        }
+    }
+
+    /// 把落盘的频段锁定与网络模式锁定重新写回 Modem
+    @available(iOS 14.0, *)
+    private func reapplyPersistedLocks(slotID: Int) {
+        if let bands = BandLockPersistenceUtils.shared.loadLock(slotID: slotID) {
+            // clearPreset: false —— 重放不应清掉「上次选的预设」记忆
+            _ = applyCustomActiveBands(slotID: slotID, activeBands: bands, clearPreset: false)
+        }
+
+        if let mode = NetworkModeLockUtils.shared.loadLock(slotID: slotID) {
+            _ = writeNetworkMode(slotID: slotID, mode: mode)
+            replayNetworkMode(slotID: slotID, saved: mode)
+        }
     }
 
     /// 读取当前已锁定的网络模式

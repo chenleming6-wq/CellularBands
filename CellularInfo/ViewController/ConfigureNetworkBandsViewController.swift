@@ -142,11 +142,11 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         // 注意 rightBarButtonItems 的第 0 项是最靠右的那个，
         // 所以顺序是：刷新（最右）→ 版本说明 → 恢复默认（最左）。
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem( // 状态刷新按钮
+            UIBarButtonItem( // 重启蜂窝数据按钮（沿用原刷新按钮的图标）
                 image: UIImage(systemName: "arrow.clockwise"),
                 style: .plain,
                 target: self,
-                action: #selector(onClickRefreshData)
+                action: #selector(onClickRestartCellularData)
             ),
             UIBarButtonItem( // 版本说明按钮（紧挨着刷新）
                 image: UIImage(systemName: "info.circle"),
@@ -163,7 +163,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         ]
 
         // 图标按钮没有文字，给无障碍读屏补名字
-        navigationItem.rightBarButtonItems?[0].accessibilityLabel = "状态刷新"
+        navigationItem.rightBarButtonItems?[0].accessibilityLabel = "重启蜂窝数据"
         navigationItem.rightBarButtonItems?[1].accessibilityLabel = "版本说明"
         navigationItem.rightBarButtonItems?[2].accessibilityLabel = NSLocalizedString("RestoreDefaultSettings", comment: "")
 
@@ -361,41 +361,40 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         _ = cellularDataController.enforceNetworkModeLock(slotID: slotID)
     }
 
-    /// 用户点击右上角刷新按钮
-    @objc private func onClickRefreshData() {
-        // 这里属于用户主动刷新。
-        // 因此即使存在未保存修改，也允许重新从 Modem
-        // 获取最新的 fActiveBands。
-        if hasUnsavedChanges {
-            // 设置一个弹窗
-            let alert = UIAlertController(
-                title: NSLocalizedString("Alert", comment: ""),
-                message: NSLocalizedString("UnsavedChangesRefreshMessage", comment: ""),
-                preferredStyle: .alert
-            )
+    /// 用户点击右上角「重启蜂窝数据」按钮
+    ///
+    /// 原先这里是「状态刷新」，现改为重启蜂窝网络服务（CommCenter）。
+    /// 属于破坏性操作，必须二次确认。
+    @objc private func onClickRestartCellularData() {
+        let alert = UIAlertController(
+            title: "重启蜂窝数据",
+            message: "将重启蜂窝网络服务，移动网络会中断数秒后恢复。\n已锁定的频段和网络模式会在恢复后自动重新应用。",
+            preferredStyle: .alert
+        )
 
-            // 确定按钮 红色
-            let confirmAction = UIAlertAction(title: NSLocalizedString("RefreshAnyway", comment: ""), style: .destructive) { _ in
-                self.reloadData(force: true)
-                // 播放动画
-                self.sendMessage(message: NSLocalizedString("Refreshed", comment: ""), stay: 0.5)
+        // 取消按钮
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel, handler: nil))
+
+        // 重启按钮（红色，破坏性操作）
+        alert.addAction(UIAlertAction(title: "重启", style: .destructive) { [weak self] _ in
+            self?.performRestartCellularData()
+        })
+
+        present(alert, animated: true, completion: nil)
+    }
+
+    /// 真正执行重启，并在完成后刷新界面
+    private func performRestartCellularData() {
+        showToast(message: "正在重启蜂窝网络服务…")
+
+        cellularDataController.restartCellularService(slotID: slotID) { [weak self] success, message in
+            guard let self else {
+                return
             }
-
-            // 取消按钮 蓝色
-            let cancelAction = UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel, handler: nil)
-
-            // 添加按钮，iOS 会自动按照规范排列
-            alert.addAction(confirmAction)
-            alert.addAction(cancelAction)
-
-            // 显示弹窗
-            present(alert, animated: true, completion: nil)
-        } else {
-            reloadData()
-            // 播放动画
-            self.sendMessage(message: NSLocalizedString("Refreshed", comment: ""), stay: 0.5)
+            self.showToast(message: message)
+            // 重启后 Modem 状态全部回到默认值，重新读一遍
+            self.reloadData(force: true)
         }
-        
     }
 
     /// 点击卡槽分段
