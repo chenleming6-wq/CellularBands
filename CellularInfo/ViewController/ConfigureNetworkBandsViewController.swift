@@ -167,15 +167,6 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         navigationItem.rightBarButtonItems?[1].accessibilityLabel = "版本说明"
         navigationItem.rightBarButtonItems?[2].accessibilityLabel = NSLocalizedString("RestoreDefaultSettings", comment: "")
 
-        // 左上角：卡槽重命名
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            image: UIImage(systemName: "pencil"),
-            style: .plain,
-            target: self,
-            action: #selector(onClickRenameSlot)
-        )
-        navigationItem.leftBarButtonItem?.accessibilityLabel = "重命名卡槽"
-
         // iOS 15 之后的版本使用新的UITableView样式
         if #available(iOS 15.0, *) {
             tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -196,12 +187,14 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         slotSegmentedControl = UISegmentedControl(items: [])
 
         slotSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
-        // 设置切换的事件
-        slotSegmentedControl.addTarget(
-            self,
-            action: #selector(onSegmentChanged(_:)),
-            for: .valueChanged
-        )
+
+        // 不用 valueChanged，改用点击手势统一处理：
+        // 点当前卡槽 = 改名，点另一个卡槽 = 切换。
+        // （UISegmentedControl 对已选中的分段不会再触发 valueChanged，
+        //   没法区分「切换」和「改名」。）
+        let segmentTap = UITapGestureRecognizer(target: self, action: #selector(onSegmentTapped(_:)))
+        segmentTap.cancelsTouchesInView = false
+        slotSegmentedControl.addGestureRecognizer(segmentTap)
 
         // 只显示检测到有卡的卡槽，并选中默认卡槽
         refreshAvailableSlots()
@@ -297,9 +290,6 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         ])
         
         // 精简版只有这一个页面，不再显示进入提示弹窗
-
-        // 右下角浮动的更新日志按钮
-        setupChangelogButton()
 
         // 注册监听器 当CoreTelephony数据刷新时更新数据
         NotificationCenter.default.addObserver(
@@ -408,14 +398,43 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         
     }
 
-    /// 切换卡槽信息
-    @objc private func onSegmentChanged(_ sender: UISegmentedControl) {
-        // 分段下标 -> 实际卡槽号（只显示检测到有卡的卡槽，两者不是 1:1）
-        guard availableSlots.indices.contains(sender.selectedSegmentIndex) else {
+    /// 点击卡槽分段
+    ///
+    /// - 点**当前已选中**的卡槽 → 弹出改名弹窗
+    /// - 点**另一个**卡槽 → 切换到该卡槽
+    @objc private func onSegmentTapped(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else {
             return
         }
-        slotID = availableSlots[sender.selectedSegmentIndex]
-        // 切换 SIM Slot 时，必须重新读取对应 Slot 的数据。
+
+        let count = slotSegmentedControl.numberOfSegments
+        guard count > 0, availableSlots.count == count else {
+            return
+        }
+
+        // 按点击位置换算分段下标（分段等宽）
+        let width = slotSegmentedControl.bounds.width / CGFloat(count)
+        guard width > 0 else {
+            return
+        }
+
+        let location = gesture.location(in: slotSegmentedControl)
+        let tapped = Int(location.x / width)
+        guard tapped >= 0, tapped < count else {
+            return
+        }
+
+        let currentIndex = availableSlots.firstIndex(of: slotID) ?? 0
+
+        if tapped == currentIndex {
+            // 点的是当前卡槽：改名
+            onClickRenameSlot()
+            return
+        }
+
+        // 点的是另一个卡槽：切换
+        slotSegmentedControl.selectedSegmentIndex = tapped
+        slotID = availableSlots[tapped]
         reloadData(force: true)
     }
 
@@ -466,7 +485,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         return String.localizedStringWithFormat(NSLocalizedString("SlotNumber", comment: ""), slotID)
     }
 
-    /// 左上角铅笔按钮：给当前卡槽改名
+    /// 给当前卡槽改名（由点击当前卡槽触发）
     @objc private func onClickRenameSlot() {
         let alert = UIAlertController(
             title: "卡槽名称",
@@ -497,7 +516,7 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         present(alert, animated: true)
     }
 
-    // MARK: - 版本说明 / 更新日志
+    // MARK: - 版本说明
 
     /// 版本说明固定文案
     private static let versionNote = "BY 陈乐明设计开发内部使用"
@@ -507,245 +526,6 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         let alert = UIAlertController(title: "版本说明", message: Self.versionNote, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: NSLocalizedString("Confirm", comment: ""), style: .default))
         present(alert, animated: true)
-    }
-
-    /// 更新日志固定内容
-    private static let changelogText = """
-    v1.1.2
-    • 极速模式 / 兼容模式，一键生效
-    • 频段勾选立即生效，无需保存
-    • 网络模式锁定（仅 4G / 仅 5G），写频段后自动保持
-    • 卡槽支持自定义名称，未插卡的卡槽自动隐藏
-    • 恢复默认 / 状态刷新 / 版本说明 按钮
-    • 前台定时巡检，防止系统把网络模式改回去
-    """
-
-    /// 右下角浮动按钮
-    private let changelogButton = UIButton(type: .system)
-
-    /// 浮动更新日志卡片（未展开时为 nil）
-    private var changelogCard: UIView?
-
-    /// 安装右下角浮动按钮
-    private func setupChangelogButton() {
-        changelogButton.setImage(UIImage(systemName: "list.bullet.rectangle"), for: .normal)
-        changelogButton.tintColor = .white
-        changelogButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.92)
-        changelogButton.layer.cornerRadius = 24
-        changelogButton.layer.shadowColor = UIColor.black.cgColor
-        changelogButton.layer.shadowOpacity = 0.25
-        changelogButton.layer.shadowRadius = 6
-        changelogButton.layer.shadowOffset = CGSize(width: 0, height: 3)
-        changelogButton.translatesAutoresizingMaskIntoConstraints = false
-        changelogButton.accessibilityLabel = "更新日志"
-        changelogButton.addTarget(self, action: #selector(onClickChangelog), for: .touchUpInside)
-
-        view.addSubview(changelogButton)
-
-        NSLayoutConstraint.activate([
-            changelogButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            changelogButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
-            changelogButton.widthAnchor.constraint(equalToConstant: 48),
-            changelogButton.heightAnchor.constraint(equalToConstant: 48)
-        ])
-    }
-
-    /// 点击浮动按钮：展开 / 收起更新日志
-    @objc private func onClickChangelog() {
-        if changelogCard != nil {
-            dismissChangelog()
-        } else {
-            showChangelog()
-        }
-    }
-
-    @objc private func onClickCloseChangelog() {
-        dismissChangelog()
-    }
-
-    private func showChangelog() {
-        dismissChangelog()
-
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.98)
-        card.layer.cornerRadius = 16
-        card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.3
-        card.layer.shadowRadius = 12
-        card.layer.shadowOffset = CGSize(width: 0, height: 6)
-
-        let title = UILabel()
-        title.text = "更新日志"
-        title.font = .systemFont(ofSize: 16, weight: .semibold)
-        title.translatesAutoresizingMaskIntoConstraints = false
-
-        let close = UIButton(type: .system)
-        close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        close.tintColor = .secondaryLabel
-        close.translatesAutoresizingMaskIntoConstraints = false
-        close.accessibilityLabel = "关闭"
-        close.addTarget(self, action: #selector(onClickCloseChangelog), for: .touchUpInside)
-
-        let textView = UITextView()
-        textView.isEditable = false
-        textView.isSelectable = false
-        textView.backgroundColor = .clear
-        textView.font = .systemFont(ofSize: 13)
-        textView.text = Self.changelogText
-        textView.translatesAutoresizingMaskIntoConstraints = false
-
-        card.addSubview(title)
-        card.addSubview(close)
-        card.addSubview(textView)
-        view.addSubview(card)
-
-        NSLayoutConstraint.activate([
-            card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            card.bottomAnchor.constraint(equalTo: changelogButton.topAnchor, constant: -12),
-            card.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.82),
-            card.heightAnchor.constraint(lessThanOrEqualToConstant: 320),
-
-            title.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-
-            close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            close.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            close.widthAnchor.constraint(equalToConstant: 28),
-            close.heightAnchor.constraint(equalToConstant: 28),
-
-            textView.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
-            textView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            textView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            textView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
-        ])
-
-        changelogCard = card
-    }
-
-    private func dismissChangelog() {
-        changelogCard?.removeFromSuperview()
-        changelogCard = nil
-    }
-
-    /// 刷新数据
-    /// force = 是否强制刷新数据
-    private func reloadData(force: Bool = false) {
-
-        // 先重新检测哪些卡槽有卡（插拔卡后能自动反映）
-        refreshAvailableSlots()
-
-        // 判断是否允许编辑
-        canEdit = cellularDataController.getDeviceSlotEnabled(slotID: slotID)
-
-        // 获取基本信息
-        let allInfoGroups = cellularDataController.getConfigureNetworkBandInfoGroup(slotID: slotID)
-
-        if canEdit {
-            // 可编辑时只保留运营商名称 / 当前使用频段 / 信噪比，收紧界面
-            configureNetworkBandInfoGroup = filteredInfoGroups(allInfoGroups)
-        } else {
-            // 卡槽不可编辑（无 SIM 卡 / 未启用）时全量展示，用来说明为什么不能改
-            configureNetworkBandInfoGroup = allInfoGroups
-        }
-        
-        if force {
-            // 这一次 reload 是完整重新读取 Modem 状态，
-            // 因此旧的未保存修改会被丢弃。
-            hasUnsavedChanges = false
-        }
-        
-        if hasUnsavedChanges == false { // 如果有未保存的频段信息则只刷新基本信息
-
-            groupOptions.removeAll()
-            visibleNetworkGroups.removeAll()
-            supportedBands.removeAll()
-            activeBands.removeAll()
-
-            originalBandInfo = nil
-            loadingError = nil
-            
-            do {
-                // 获取 CTBandInfo
-                let bandInfo = try cellularDataController.getSlotBandInfo(slotID: slotID)
-
-                guard let bandInfo else {
-                    return
-                }
-                
-                originalBandInfo = bandInfo
-
-                let activeDictionary = (bandInfo.fActiveBands as? [String: Any]) ?? [:]
-
-                for (ratKey, values) in activeDictionary {
-                    let numbers = (values as? [NSNumber] ?? [])
-                    activeBands[ratKey] = Set(numbers.map(\.intValue))
-                }
-
-                /*
-                 fSupportedBands：
-                 当前设备允许显示/配置的 Band。
-                 这里绝对不能把 SupportedBands 添加到 activeBands。
-                 Supported ≠ Active。
-                 Supported 只负责决定 UI 显示哪些按钮。
-                 */
-                let supportedDictionary = (bandInfo.fSupportedBands as? [String: Any]) ?? [:]
-
-                for (ratKey, values) in supportedDictionary {
-
-                    let bandValues = Set((values as? [NSNumber] ?? []).map(\.intValue))
-                    supportedBands[ratKey] = bandValues
-
-                    // 根据 SupportedBands 构建 UI
-                    let rat = BandRadioAccessTechnology.from(key: ratKey)
-
-                    guard networkGroups.contains(rat) else {
-                        continue
-                    }
-
-                    // 只展示两个预设用到的频段，其余频段按钮全部隐藏。
-                    // 注意：这里只是不显示，supportedBands / activeBands 仍保留完整数据，
-                    // 保存时未显示的频段会按 Modem 原值写回，不会被意外关闭。
-                    let visibleValues: Set<Int>
-                    if let whitelist = visibleBands(for: rat) {
-                        visibleValues = bandValues.intersection(whitelist)
-                    } else {
-                        visibleValues = bandValues
-                    }
-
-                    guard !visibleValues.isEmpty else {
-                        continue
-                    }
-
-                    groupOptions[rat, default: []].append(contentsOf: visibleValues.map {
-                        Band(rat: rat, value: $0)
-                    })
-
-                }
-
-                // 按照rat排序
-                for group in networkGroups {
-                    groupOptions[group]?.sort {
-                        $0.value < $1.value
-                    }
-                }
-
-                // 只显示实际存在 Band 的网络制式
-                visibleNetworkGroups = networkGroups.filter {
-                    guard let bands = groupOptions[$0] else {
-                        return false
-                    }
-
-                    return !bands.isEmpty
-                }
-
-            } catch {
-                loadingError = error
-            }
-        }
-        
-        // UI刷新
-        tableView.reloadData()
     }
 
     // MARK: - 设置总分组数量
