@@ -17,15 +17,15 @@ on:
 jobs:
   build:
     name: Build CellularBands IPA on macOS
-    # 矩阵同时投两个镜像池，哪个先拿到 runner 就先用哪个的产物：
-    # - macos-26：iOS 26 SDK，首选；
-    # - macos-15：备用。macos-26 镜像池高峰期排队 15 分钟会被 GitHub 直接取消
-    #   （job cancelled、runner_name 为空），这时只能靠备用镜像出货。
-    # - macos-13：已停用 —— 该镜像池早就拿不到 runner，只会白占并发名额。
+    # 关键：GitHub 在 job 上的原话是
+    #   "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"
+    # macos-26 / macos-15 / macos-14 默认都是 **arm64**，高峰期根本分不到机器；
+    # macos-15-intel 是独立的 Intel 池，不受这条限制，所以放在第一位。
+    # fail-fast: false —— arm64 那个排队就不排队了，谁先出结果用谁。
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, macos-15]
+        runner: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.runner }}
 
     steps:
