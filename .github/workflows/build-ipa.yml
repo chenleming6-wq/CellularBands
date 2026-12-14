@@ -100,7 +100,10 @@ jobs:
             brew install ldid || true
             command -v ldid >/dev/null 2>&1 || brew link --overwrite ldid || true
           fi
-          ldid -v
+          # ldid 2.1.5 不认 -v：会打印 usage 然后返回 1。
+          # 这里只要二进制能被找到就算安装成功，不要用 -v 的退出码判断。
+          command -v ldid
+          ldid -v || true
 
       # 解析 SPM 依赖（ZIPFoundation），预热缓存
       - name: Resolve Swift packages
