@@ -1120,19 +1120,6 @@ class ConfigureNetworkBandsViewController: UIViewController, UITableViewDelegate
         reloadData(force: true)
     }
 
-    /// 执行小组件动作并给出提示
-    ///
-    /// 由 SceneDelegate 在点击小组件后调用（冷启动与热启动都会走到这里）。
-    /// 动作本身在 `WidgetActionHandler` 里对所有有卡的卡槽统一执行。
-    func handleWidgetAction(identifier: String) {
-        guard let result = WidgetActionHandler.shared.handle(identifier: identifier) else {
-            return
-        }
-
-        showToast(message: result.message)
-        reloadData(force: true)
-    }
-
     /// 轻量提示（替换原 AppBadge 动画，精简版没有 TabBar）
     private func showToast(message: String) {
         let toast = UILabel()

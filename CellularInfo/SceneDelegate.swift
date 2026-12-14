@@ -26,8 +26,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         if pendingWidgetIdentifier != nil {
-            // 等根界面加载完成再执行，保证能弹出提示
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            // 等场景连接完成再执行，避免启动流程还没走完就挂起
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 self?.performPendingWidgetAction()
             }
         }
@@ -62,21 +62,26 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         performWidgetAction(identifier: identifier)
     }
 
-    /// 把动作交给频段设置界面执行（由它负责提示与刷新）
+    /// 执行小组件动作，然后**立刻回到桌面**
     ///
-    /// 注意：执行完不退出 App —— 网络模式锁定需要持续重放约 20 秒，
-    /// 立刻退出的话重放定时器会被杀掉，4G 锁定会失效。
+    /// 不经过界面：动作本身由 `WidgetActionHandler` 直接写 Modem，
+    /// 完成后马上 `suspend` 回桌面，用户不会看到 App 界面。
+    ///
+    /// 回桌面后进程并不退出（`AppSuspendUtils` 里申请了后台任务），
+    /// 网络模式重放定时器会继续在后台跑完，4G 锁定不会失效。
     private func performWidgetAction(identifier: String) {
         guard #available(iOS 14.0, *) else {
             return
         }
 
-        guard let navigationController = window?.rootViewController as? UINavigationController,
-              let bandsViewController = navigationController.viewControllers.first as? ConfigureNetworkBandsViewController else {
+        // 认不出动作（普通启动 / 其他 URL）就什么都不做，App 正常停留
+        guard let result = WidgetActionHandler.shared.handle(identifier: identifier) else {
             return
         }
 
-        bandsViewController.handleWidgetAction(identifier: identifier)
+        NSLog("[CellularBands]<Widget> action=%@ success=%@", identifier, result.success ? "true" : "false")
+
+        AppSuspendUtils.suspendToHome()
     }
 
 }
