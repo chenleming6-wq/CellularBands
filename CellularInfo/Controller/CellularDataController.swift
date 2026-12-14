@@ -6697,9 +6697,29 @@ class CellularDataController {
     /// 保证「锁 4G 时改频段仍然停在 4G」。
     ///
     /// - Returns: 实际写入的频段（RAT 原始 key -> 频段集合），失败返回 nil
+    /// 带重试的入口
+    ///
+    /// 基带正在重新注册（刚写完一次、或信号刚恢复）时，CoreTelephony 的读 / 写会直接抛错，
+    /// 表现就是「设定失败」。这种失败是瞬时的，隔几百毫秒再试就能成功，
+    /// 所以这里最多试 3 次，而不是一失败就报错。
     @available(iOS 14.0, *)
     private func applyActiveBands(slotID: Int,
                                   writeFor: (BandRadioAccessTechnology) -> BandWrite) -> [String: Set<Int>]? {
+        for attempt in 1...3 {
+            if let applied = applyActiveBandsAttempt(slotID: slotID, writeFor: writeFor) {
+                return applied
+            }
+            if attempt < 3 {
+                NSLog("[CellularBands]<BandPreset> write attempt %d failed, retrying", attempt)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+        }
+        return nil
+    }
+
+    @available(iOS 14.0, *)
+    private func applyActiveBandsAttempt(slotID: Int,
+                                         writeFor: (BandRadioAccessTechnology) -> BandWrite) -> [String: Set<Int>]? {
         guard let context = coreTelephonyController.getServiceSubscriptionFullyContext(slotID: slotID)
                 ?? coreTelephonyController.getServiceSubscriptionContext(slot: slotID) else {
             return nil
@@ -6881,12 +6901,6 @@ class CellularDataController {
             startServiceGuard(slotID: slotID,
                               reason: "preset \(mode.title)",
                               priorService: hadService)
-
-            // 仅 5G：频段写完、有网之后再单独推一次 preferred，逼基带跳到 5G。
-            // 推不动会自动退回 Dual/Dual，不会卡死。
-            if locked == .nrOnly {
-                scheduleNRPreferredNudge(slotID: slotID, delay: 3.0)
-            }
         }
 
         return applied
@@ -7042,8 +7056,14 @@ class CellularDataController {
             BandLockPersistenceUtils.shared.saveLock(slotID: slotID, activeBands: appliedBands)
         }
 
-        // 掩码最后写。已经符合目标就跳过，避免多一次重新注册
-        let success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
+        // 掩码最后写。已经符合目标就跳过，避免多一次重新注册。
+        // 基带忙时写入会瞬时失败，隔 0.4 秒重试，最多 3 次，减少「设定失败」。
+        var success = false
+        for attempt in 1...3 {
+            success = writeNetworkModeIfNeeded(slotID: slotID, mode: mode)
+            if success { break }
+            if attempt < 3 { Thread.sleep(forTimeInterval: 0.4) }
+        }
         guard success else {
             // 掩码没写进去就别留一条假锁定，否则界面显示已锁定、实际没有
             NetworkModeLockUtils.shared.clearLock(slotID: slotID)
@@ -7058,11 +7078,6 @@ class CellularDataController {
             startServiceGuard(slotID: slotID,
                               reason: "mode \(option.title)",
                               priorService: hadService)
-        }
-
-        // 切到「仅 5G」：等频段稳定后推一次 preferred，逼基带重选到 5G
-        if option == .nrOnly {
-            scheduleNRPreferredNudge(slotID: slotID, delay: 3.0)
         }
 
         return true
@@ -7330,106 +7345,6 @@ class CellularDataController {
             NotificationCenter.default.post(name: CellularDataController.serviceGuardNotificationName,
                                             object: nil,
                                             userInfo: ["message": message])
-        }
-    }
-
-    // MARK: - 推动基带驻留 5G
-
-    /// 推动令牌：重复切换时，之前排队的推动自动失效
-    private var nudgeTokens: [Int: Int] = [:]
-    private var nudgeTokenCounter = 0
-
-    private func nextNudgeToken(slotID: Int) -> Int {
-        guardStateLock.lock()
-        defer { guardStateLock.unlock() }
-        nudgeTokenCounter += 1
-        nudgeTokens[slotID] = nudgeTokenCounter
-        return nudgeTokenCounter
-    }
-
-    private func isNudgeTokenAlive(slotID: Int, token: Int) -> Bool {
-        guardStateLock.lock()
-        defer { guardStateLock.unlock() }
-        return nudgeTokens[slotID] == token
-    }
-
-    /// 「仅 5G」时单独把 preferred 推到 NR，逼基带重选到 5G
-    ///
-    /// 为什么必须分两步：
-    /// - `preferred = NR` 是让基带「优先 5G」的唯一手段，但**和频段写入挤在一起**时
-    ///   （频段刚变、CommCenter 正在重新评估），基带会卡在重新注册里直接无服务；
-    /// - 所以这里等频段写完、确认已经注册上之后，再**单独**推一次 preferred。
-    ///
-    /// 推完 2.5 秒复查：有服务就保持（此时状态栏应该已经在 5G 上）；
-    /// 没服务立刻退回 Dual/Dual（4G 兜底），并提示用户。
-    ///
-    /// - Parameter delay: 延迟多久开始推（给频段写入留出重新注册的时间）
-    @available(iOS 14.0, *)
-    func scheduleNRPreferredNudge(slotID: Int, delay: TimeInterval = 3.0) {
-        let token = nextNudgeToken(slotID: slotID)
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.performNRPreferredNudge(slotID: slotID, token: token, attempt: 1)
-        }
-    }
-
-    @available(iOS 14.0, *)
-    private func performNRPreferredNudge(slotID: Int, token: Int, attempt: Int) {
-        guard isNudgeTokenAlive(slotID: slotID, token: token) else {
-            return
-        }
-
-        // 期间用户可能已经改成「仅 4G」或者取消锁定了
-        guard getNetworkModeLock(slotID: slotID) == .nrOnly else {
-            return
-        }
-
-        // 已经在 5G 上就不用推
-        if getSlotActualGeneration(slotID: slotID) == ._5G {
-            NSLog("[CellularBands]<Nudge> already on 5G, skip")
-            return
-        }
-
-        // 当前没网就别推：分不清是本来就弱覆盖还是推送弄坏的
-        guard hasRegisteredService(slotID: slotID) else {
-            NSLog("[CellularBands]<Nudge> no service before nudge, abort")
-            return
-        }
-
-        let nudge = (selection: "kCTRegistrationRATSelectionDual",
-                     preferred: "kCTRegistrationRATSelectionNR")
-        NSLog("[CellularBands]<Nudge> pushing preferred NR (attempt %d)", attempt)
-        _ = writeNetworkMode(slotID: slotID, mode: nudge)
-
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            guard let self, self.isNudgeTokenAlive(slotID: slotID, token: token) else {
-                return
-            }
-            guard self.getNetworkModeLock(slotID: slotID) == .nrOnly else {
-                return
-            }
-
-            // 服务还在：看有没有真的上 5G
-            if self.hasRegisteredService(slotID: slotID) {
-                if self.getSlotActualGeneration(slotID: slotID) == ._5G {
-                    NSLog("[CellularBands]<Nudge> success: camping on 5G")
-                    self.saveLastGoodConfig(slotID: slotID)
-                } else if attempt < 2 {
-                    NSLog("[CellularBands]<Nudge> still not 5G, retry once")
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                        self?.performNRPreferredNudge(slotID: slotID, token: token, attempt: attempt + 1)
-                    }
-                } else {
-                    NSLog("[CellularBands]<Nudge> gave up, no 5G cell available")
-                }
-                return
-            }
-
-            // 推死了：立刻退回 Dual/Dual，保住 4G 兜底
-            NSLog("[CellularBands]<Nudge> no service after nudge, revert to Dual/Dual")
-            let fallback = (selection: "kCTRegistrationRATSelectionDual",
-                            preferred: "kCTRegistrationRATSelectionDual")
-            _ = self.writeNetworkMode(slotID: slotID, mode: fallback)
-            self.postGuardMessage("5G 未就绪，已维持 4G 兜底")
         }
     }
 
