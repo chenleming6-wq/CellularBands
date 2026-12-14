@@ -17,13 +17,14 @@ on:
 jobs:
   build:
     name: Build CellularBands IPA on macOS
-    # 实测：macos-14 / macos-15 的任务会被 GitHub 秒级取消（0 步骤执行），
-    # macos-13 可以正常进入队列。这里用矩阵同时投递到两个镜像池，
-    # 哪个先拿到 runner 就用哪个的结果。
+    # 只投 macos-26：
+    # - macos-13 的镜像池已经拿不到 runner 了（排队几十小时都不动），
+    #   白占一个并发名额，还会把整个队列拖住；
+    # - iOS 26 SDK 只有 macos-26 上的 Xcode 26 才有。
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-13, macos-26]
+        runner: [macos-26]
     runs-on: ${{ matrix.runner }}
 
     steps:
