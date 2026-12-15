@@ -7,19 +7,26 @@ import Foundation
 /// 拿不到主 App 的 `BandPresetMode` 和 `WidgetSharedState`，
 /// 所以两边各放一份，**改路径 / 改键名时必须同步**。
 ///
-/// ⚠️ 这里**只能用 open / read 直接读文件**，不能用下面任何一种写法：
-///   - `UserDefaults(suiteName:)`（1.1.65）：会向系统申请 App Group 的共享区；
-///   - `FileManager.default.urls(for: .libraryDirectory, ...)`（1.1.66 / 1.1.67）：
-///     会向系统申请扩展自己的数据容器。
-/// TrollStore 安装的扩展没有这些共享区，申请时卡住，小组件就一直停在系统占位图。
-/// 1.1.64 的扩展不碰任何共享区，所以能正常显示。
+/// ## 读取顺序（全部 POSIX `open`/`read`，不碰任何容器 API）
+/// 1. **扩展自己的 bundle 目录**：`Bundle.main.bundlePath/<文件名>`。
+///    App（no-sandbox）会直接把状态文件写进 appex 目录。
+///    扩展读**自己的 bundle** 天经地义——不向系统申请任何数据容器，
+///    这是 1.1.65–1.1.69 反复翻车之后验证出的唯一安全通道。
+/// 2. 全局固定路径兜底（沙盒通常读不到，读不到就回落 nil）。
 ///
-/// 文件由主 App 写在固定路径上；读不到（没有生效的预设，或扩展没有读权限）时返回 nil，
-/// 图标回到默认的循环箭头，不影响其他小组件。
+/// ## ⚠️ 扩展绝对不能做的事（实测会让小组件整体不渲染、只剩系统占位图）
+/// - `UserDefaults(suiteName:)` / App Group（1.1.65）
+/// - `FileManager.urls(for: .libraryDirectory, …)`（1.1.66 / 1.1.67）
+/// - `getenv("HOME")` 去读自己的数据容器（1.1.69）
+/// 一旦挂掉，只能「TrollStore 卸载 → 关机重启 → 重装 → 重新添加小组件」才能救回来
+/// （覆盖安装救不回来，2026-12-15 实测）。
 enum WidgetSharedState {
 
     /// 主 App 写入的共享文件（与主 App 侧的 `sharedFilePath` 必须一致）
     static let sharedFilePath = "/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist"
+
+    /// 写进扩展 bundle 目录时的文件名（与主 App 侧的 `containerFileName` 必须一致）
+    static let containerFileName = "com.developlab.cellularbands.widgetstate.plist"
 
     /// 当前预设的键（与主 App 侧的 `presetKey` 必须一致）
     static let presetKey = "currentPreset"
@@ -32,13 +39,28 @@ enum WidgetSharedState {
 
     /// 读当前预设；读不到时返回 nil
     static func readPreset() -> Preset? {
-        guard let data = fileData(atPath: sharedFilePath),
+        // 1. 扩展自己的 bundle 目录（App 直接写进 appex 目录）
+        let bundleStatePath = Bundle.main.bundlePath + "/" + containerFileName
+        if let preset = parsePreset(atPath: bundleStatePath) {
+            return preset
+        }
+        // 2. 全局固定路径兜底
+        if let preset = parsePreset(atPath: sharedFilePath) {
+            return preset
+        }
+        return nil
+    }
+
+    /// 解析单个路径上的状态文件；读不到 / 解析失败返回 nil
+    private static func parsePreset(atPath path: String) -> Preset? {
+        guard let data = fileData(atPath: path),
               let dict = try? PropertyListSerialization.propertyList(from: data,
                                                                      options: [],
                                                                      format: nil) as? [String: Any],
               let raw = dict[presetKey] as? String else {
             return nil
         }
+        // 空字符串（没有生效的预设）也返回 nil
         return Preset(rawValue: raw)
     }
 
@@ -55,7 +77,7 @@ enum WidgetSharedState {
         while true {
             let count = read(fd, &buffer, buffer.count)
             if count > 0 {
-                data.append(buffer, count: count)
+                data.append(buffer, count)
             } else {
                 break
             }

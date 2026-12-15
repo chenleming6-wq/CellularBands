@@ -22,7 +22,8 @@ struct CellularBandsEntry: TimelineEntry {
 struct CellularBandsProvider: TimelineProvider {
 
     func placeholder(in context: Context) -> CellularBandsEntry {
-        return CellularBandsEntry(date: Date())
+        // 小组件库里的预览走这里：也读一次状态，库里就能直接看到当前模式的图标
+        return CellularBandsEntry(date: Date(), preset: WidgetSharedState.readPreset())
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CellularBandsEntry) -> Void) {

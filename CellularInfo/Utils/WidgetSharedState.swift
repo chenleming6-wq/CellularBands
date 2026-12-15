@@ -7,15 +7,16 @@ import WidgetKit
 /// 要让「极速 / 兼容 切换」的图标跟着当前模式变，只能由 App 把状态写到
 /// 小组件能读的地方，再主动通知 WidgetKit 刷新。
 ///
-/// ## 两条写入位置（扩展不带任何 entitlements，只能用无权限的 `ldid -S` 签名）
-/// 1. **固定绝对路径**：小组件扩展只用 open / read 直接读这一条。
-/// 2. **扩展自己的数据容器**：主 App 是 `no-sandbox`，顺手也写一份。
-///    ⚠️ 扩展**不能**用 `urls(for: .libraryDirectory)` 去找自己的容器，
-///    也不能用 App Group：1.1.65–1.1.67 这么做之后小组件都不再渲染。
+/// ## 三条写入位置
+/// 1. **固定绝对路径**：全局路径，扩展沙盒通常读不到，留着兜底。
+/// 2. **扩展自己的数据容器**：App（no-sandbox）扫 `PluginKitPlugin` 容器写一份。
+///    实测无害（1.1.68 / 1.1.71 都带着这段，小组件正常）。
+/// 3. **扩展的 bundle 目录（appex 目录）**：⭐ 1.1.72 起新增，这是真正被读到的通道。
+///    扩展读**自己的 bundle**（`Bundle.main.bundlePath/<文件名>`，纯 POSIX `open`/`read`），
+///    不向系统申请任何数据容器——这是验证过的唯一安全读法。
 ///
-/// 写入时两条都写；小组件只读第 1 条。
-///
-/// ⚠️ 不要给扩展加 entitlements：1.1.65 / 1.1.66 加了之后小组件不渲染。
+/// ⚠️ 扩展**不能**用 `urls(for: .libraryDirectory)` / `UserDefaults(suiteName:)` /
+/// `getenv("HOME")` 去碰自己的数据容器（1.1.65–1.1.69 实测会整体挂成占位图）。
 ///
 /// ⚠️ 这个文件在小组件扩展里有**只读副本**
 /// （`CellularBandsWidget/WidgetSharedState.swift`）—— 两个 target 各编译自己的目录，
@@ -73,10 +74,17 @@ enum WidgetSharedState {
             return
         }
 
-        // 通道 1：固定绝对路径
+        // 通道 1：固定绝对路径（扩展沙盒通常读不到，留着兜底）
         try? data.write(to: URL(fileURLWithPath: sharedFilePath), options: .atomic)
 
+        // 通道 3：⭐ 扩展的 bundle 目录（appex 目录）——扩展用自己的 bundlePath 读这条。
+        // 扩展读自己的 bundle 不需要权限、不触发任何容器申请，实测安全（1.1.72 起）。
+        let appexStatePath = Bundle.main.bundlePath
+            + "/PlugIns/CellularBandsWidgetExtension.appex/" + containerFileName
+        try? data.write(to: URL(fileURLWithPath: appexStatePath), options: .atomic)
+
         // 通道 2：小组件扩展自己的数据容器
+        //（实测无害，1.1.68 / 1.1.71 都带着；但扩展侧没有安全的读法，留着当备用）
         for directory in widgetContainerDirectories() {
             let preferences = directory.appendingPathComponent("Library/Preferences", isDirectory: true)
             try? FileManager.default.createDirectory(at: preferences, withIntermediateDirectories: true)
