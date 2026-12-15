@@ -8,14 +8,12 @@ import WidgetKit
 /// 小组件能读的地方，再主动通知 WidgetKit 刷新。
 ///
 /// ## 两条写入位置（扩展不带任何 entitlements，只能用无权限的 `ldid -S` 签名）
-/// 1. **固定绝对路径**：扩展是沙盒进程，通常读不到这条，只作兜底。
-/// 2. **扩展自己的数据容器**：扩展读自己的容器是沙盒允许的，它用 `getenv("HOME")`
-///    拿容器路径（纯 libc 调用，不会像 `urls(for: .libraryDirectory)` 那样向系统申请存储区）。
+/// 1. **固定绝对路径**：小组件扩展只用 open / read 直接读这一条。
+/// 2. **扩展自己的数据容器**：主 App 是 `no-sandbox`，顺手也写一份。
 ///    ⚠️ 扩展**不能**用 `urls(for: .libraryDirectory)` 去找自己的容器，
 ///    也不能用 App Group：1.1.65–1.1.67 这么做之后小组件都不再渲染。
 ///
-/// 写入时两条都写（通道 2 写容器内两个位置）；小组件按 `HOME/Library/Preferences` →
-/// `HOME/` → 固定路径 的顺序读。
+/// 写入时两条都写；小组件只读第 1 条。
 ///
 /// ⚠️ 不要给扩展加 entitlements：1.1.65 / 1.1.66 加了之后小组件不渲染。
 ///
@@ -38,9 +36,6 @@ enum WidgetSharedState {
 
     /// 小组件扩展的 bundle identifier（用来找它的数据容器）
     static let widgetBundleID = "com.developlab.CellularBands.CellularBandsWidget"
-
-    /// 主 App 的 bundle identifier（容器标识万一对不上时，按前缀兜底匹配）
-    static let appBundleID = "com.developlab.CellularBands"
 
     /// 所有 PluginKit 扩展的数据容器所在目录
     static let pluginContainersDirectory = "/var/mobile/Containers/Data/PluginKitPlugin"
@@ -82,15 +77,10 @@ enum WidgetSharedState {
         try? data.write(to: URL(fileURLWithPath: sharedFilePath), options: .atomic)
 
         // 通道 2：小组件扩展自己的数据容器
-        //
-        // 扩展是沙盒进程，只有读自己容器才被允许；它用 `getenv("HOME")` 拿容器路径
-        // （纯 libc 调用，不会像 `urls(for:)` 那样向系统申请存储区）。
-        // 扩展会依次尝试 `HOME/Library/Preferences/<name>` 和 `HOME/<name>`，所以两处都写。
         for directory in widgetContainerDirectories() {
             let preferences = directory.appendingPathComponent("Library/Preferences", isDirectory: true)
             try? FileManager.default.createDirectory(at: preferences, withIntermediateDirectories: true)
             try? data.write(to: preferences.appendingPathComponent(containerFileName), options: .atomic)
-            try? data.write(to: directory.appendingPathComponent(containerFileName), options: .atomic)
         }
     }
 
@@ -113,7 +103,7 @@ enum WidgetSharedState {
                                                                          options: [],
                                                                          format: nil) as? [String: Any],
                   let identifier = dict["MCMMetadataIdentifier"] as? String,
-                  identifier == widgetBundleID || identifier.hasPrefix(appBundleID) else {
+                  identifier == widgetBundleID else {
                 continue
             }
             result.append(candidate)
