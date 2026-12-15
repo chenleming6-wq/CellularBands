@@ -10,11 +10,11 @@ import Foundation
 /// 小组件是静态快照：自己不读 Modem，只能读 App 写好的共享状态。
 /// App 每次切换预设后会 `WidgetCenter.reloadTimelines(ofKind:)` 通知重新生成时间线。
 ///
-/// ## 两条通道（都不依赖 App Group）
-/// 1. 固定绝对路径（扩展的 entitlements 里有这条路径的读写例外）；
-/// 2. 扩展自己的数据容器（App 是 no-sandbox，可以直接往里写；扩展读自己的容器不需要权限）。
+/// ## 两条通道（扩展不带任何 entitlements，只能用无权限的 `ldid -S` 签名）
+/// 1. 固定绝对路径：扩展如果没被沙盒限制就能直接读到；
+/// 2. 扩展自己的数据容器：App 是 no-sandbox，可以直接往里写；扩展读自己的容器不需要权限。
 ///
-/// ⚠️ 不要用 App Group：1.1.65 给扩展加了 `application-groups` 之后，小组件不再渲染。
+/// ⚠️ 不要给扩展加 entitlements，也不要用 App Group：1.1.65 / 1.1.66 加了之后小组件不再渲染。
 enum WidgetSharedState {
 
     /// 固定路径的共享文件

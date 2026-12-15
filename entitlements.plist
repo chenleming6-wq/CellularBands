@@ -43,12 +43,10 @@
 	<true/>
 	<key>com.apple.private.security.storage.CarrierBundles</key>
 	<true/>
-	<!-- 小组件共享状态的兜底文件。不要加 application-groups：1.1.65 加了之后小组件不再渲染。 -->
 	<key>com.apple.security.exception.files.absolute-path.read-write</key>
 	<array>
 		<string>/var/wireless/Library/Preferences</string>
 		<string>/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist</string>
-		<string>/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist</string>
 	</array>
 </dict>
 </plist>

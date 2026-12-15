@@ -78,7 +78,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				entitlements.plist,
 			);
 			target = 17CB100B2F90000100AABB0B /* CellularBandsWidgetExtension */;
 		};
