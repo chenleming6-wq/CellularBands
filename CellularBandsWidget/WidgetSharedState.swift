@@ -77,7 +77,7 @@ enum WidgetSharedState {
         while true {
             let count = read(fd, &buffer, buffer.count)
             if count > 0 {
-                data.append(buffer, count)
+                data.append(buffer, count: count)
             } else {
                 break
             }
