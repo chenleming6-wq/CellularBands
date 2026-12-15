@@ -32,6 +32,7 @@ class CellularDataController {
         }
         presetChoiceManager.setString(key: presetChoiceKey(for: slotID), value: value)
         presetChoiceManager.commit()
+        syncWidgetPresetState()
     }
 
     private func loadPresetChoice(slotID: Int) -> BandPresetMode? {
@@ -48,6 +49,16 @@ class CellularDataController {
     private func clearPresetChoice(slotID: Int) {
         presetChoiceManager.remove(key: presetChoiceKey(for: slotID))
         presetChoiceManager.commit()
+        syncWidgetPresetState()
+    }
+
+    /// 把「当前预设」同步给小组件（图标要跟着模式变）
+    ///
+    /// 小组件只有一个图标，双卡时取**卡槽 1 优先**的那个：
+    /// 卡槽 1 有预设就用它，没有再看卡槽 2，两个都没有就传 nil（图标回到默认的循环箭头）。
+    private func syncWidgetPresetState() {
+        let mode = loadPresetChoice(slotID: 1) ?? loadPresetChoice(slotID: 2)
+        WidgetSharedState.updatePreset(mode)
     }
 
     /// 被「仅 4G / 仅 5G」临时关掉的那个制式，关之前的频段快照

@@ -43,10 +43,17 @@
 	<true/>
 	<key>com.apple.private.security.storage.CarrierBundles</key>
 	<true/>
+	<!-- 与小组件扩展共享「当前预设」：小组件图标要跟着模式变 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.developlab.CellularBands</string>
+	</array>
 	<key>com.apple.security.exception.files.absolute-path.read-write</key>
 	<array>
 		<string>/var/wireless/Library/Preferences</string>
 		<string>/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist</string>
+		<!-- 小组件共享状态的兜底文件（App Group 万一没生效就走这条） -->
+		<string>/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist</string>
 	</array>
 </dict>
 </plist>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 与主 App 共享「当前预设」：小组件图标要跟着模式变 -->
+	<!-- ⚠️ group 标识必须与主 App entitlements.plist 里的完全一致 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.developlab.CellularBands</string>
+	</array>
+	<!-- 兜底通道：App Group 没生效时读主 App 写的绝对路径文件 -->
+	<key>com.apple.security.exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist</string>
+	</array>
+</dict>
+</plist>
