@@ -7,23 +7,21 @@ import Foundation
 /// 拿不到主 App 的 `BandPresetMode` 和 `WidgetSharedState`，
 /// 所以两边各放一份，**改路径 / 改键名时必须同步**。
 ///
-/// 小组件是静态快照：自己不读 Modem，只能读 App 写好的共享状态。
-/// App 每次切换预设后会 `WidgetCenter.reloadTimelines(ofKind:)` 通知重新生成时间线。
+/// ⚠️ 这里**只能用 open / read 直接读文件**，不能用下面任何一种写法：
+///   - `UserDefaults(suiteName:)`（1.1.65）：会向系统申请 App Group 的共享区；
+///   - `FileManager.default.urls(for: .libraryDirectory, ...)`（1.1.66 / 1.1.67）：
+///     会向系统申请扩展自己的数据容器。
+/// TrollStore 安装的扩展没有这些共享区，申请时卡住，小组件就一直停在系统占位图。
+/// 1.1.64 的扩展不碰任何共享区，所以能正常显示。
 ///
-/// ## 两条通道（扩展不带任何 entitlements，只能用无权限的 `ldid -S` 签名）
-/// 1. 固定绝对路径：扩展如果没被沙盒限制就能直接读到；
-/// 2. 扩展自己的数据容器：App 是 no-sandbox，可以直接往里写；扩展读自己的容器不需要权限。
-///
-/// ⚠️ 不要给扩展加 entitlements，也不要用 App Group：1.1.65 / 1.1.66 加了之后小组件不再渲染。
+/// 文件由主 App 写在固定路径上；读不到（没有生效的预设，或扩展没有读权限）时返回 nil，
+/// 图标回到默认的循环箭头，不影响其他小组件。
 enum WidgetSharedState {
 
-    /// 固定路径的共享文件
+    /// 主 App 写入的共享文件（与主 App 侧的 `sharedFilePath` 必须一致）
     static let sharedFilePath = "/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist"
 
-    /// 写进扩展自己容器时的文件名（放在容器的 Library/Preferences 下）
-    static let containerFileName = "com.developlab.cellularbands.widgetstate.plist"
-
-    /// 当前预设的键
+    /// 当前预设的键（与主 App 侧的 `presetKey` 必须一致）
     static let presetKey = "currentPreset"
 
     /// 小组件侧的预设枚举（与主 App 的 `BandPresetMode` 对应）
@@ -32,20 +30,9 @@ enum WidgetSharedState {
         case compatible
     }
 
-    /// 读当前预设；两条通道都读不到时返回 nil（图标回到默认的循环箭头）
+    /// 读当前预设；读不到时返回 nil
     static func readPreset() -> Preset? {
-        return preset(fromFileAt: sharedFilePath) ?? presetFromOwnContainer()
-    }
-
-    private static func presetFromOwnContainer() -> Preset? {
-        guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return preset(fromFileAt: library.appendingPathComponent("Preferences/" + containerFileName).path)
-    }
-
-    private static func preset(fromFileAt path: String) -> Preset? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+        guard let data = fileData(atPath: sharedFilePath),
               let dict = try? PropertyListSerialization.propertyList(from: data,
                                                                      options: [],
                                                                      format: nil) as? [String: Any],
@@ -53,5 +40,26 @@ enum WidgetSharedState {
             return nil
         }
         return Preset(rawValue: raw)
+    }
+
+    /// 用 POSIX 接口读整个文件（不经过任何会触发容器申请的高层 API）
+    private static func fileData(atPath path: String) -> Data? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else {
+            return nil
+        }
+        defer { close(fd) }
+
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            if count > 0 {
+                data.append(buffer, count: count)
+            } else {
+                break
+            }
+        }
+        return data.isEmpty ? nil : data
     }
 }
