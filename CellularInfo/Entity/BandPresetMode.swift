@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 两种预设都是「5G 保留指定频段 + 4G 保留指定频段」的固定组合，
 /// 点击后立即写入 Modem 并落盘，不需要二次确认弹窗。
-enum BandPresetMode {
+enum BandPresetMode: Equatable {
 
     /// 极速模式：5G 只保留 n78，4G 只保留 B3
     case speed

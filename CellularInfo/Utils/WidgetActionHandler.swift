@@ -23,6 +23,9 @@ enum WidgetAction: String {
     /// 在 4G / 5G 之间来回切换
     case toggleNetworkMode = "CellularBandsToggleNetMode"
 
+    /// 在极速 / 兼容模式之间来回切换
+    case togglePresetMode = "CellularBandsTogglePreset"
+
     /// 从 widget kind / activityType / URL 里识别动作
     /// - Parameter identifier: 可能是完整 URL、URL 最后一段，或 activityType
     static func from(identifier: String) -> WidgetAction? {
@@ -47,7 +50,7 @@ enum WidgetAction: String {
         }
 
         // 兜底：字符串里包含动作名
-        for action in [WidgetAction.lteOnly, .nrOnly, .speed, .compatible, .toggleNetworkMode] {
+        for action in [WidgetAction.lteOnly, .nrOnly, .speed, .compatible, .toggleNetworkMode, .togglePresetMode] {
             if trimmed.contains(action.rawValue) {
                 return action
             }
@@ -60,7 +63,7 @@ enum WidgetAction: String {
 /// 小组件动作的执行器
 ///
 /// 小组件本身只是静态图标，点击后系统会拉起 App，
-/// 由这里统一执行「仅 4G / 仅 5G / 极速 / 兼容 / 4G5G 切换」，
+/// 由这里统一执行「仅 4G / 仅 5G / 极速 / 兼容 / 4G5G 切换 / 极速兼容切换」，
 /// 动作对**所有检测到有卡的卡槽**生效（与界面里逐个卡槽操作等价）。
 ///
 /// 注意：执行完由调用方立刻回到桌面（`AppSuspendUtils.suspendToHome()`），
@@ -124,6 +127,21 @@ final class WidgetActionHandler {
                     anySuccess = true
                     nextTitle = option.title
                 }
+            }
+            return (anySuccess, anySuccess ? "小组件：已切换到 \(nextTitle)" : NSLocalizedString("SettingFailed", comment: ""))
+
+        case .togglePresetMode:
+            var nextTitle = ""
+            for slot in slots {
+                let mode = controller.nextPresetMode(slotID: slot)
+                guard let appliedBands = controller.applyBandPreset(slotID: slot, mode: mode) else {
+                    continue
+                }
+                // 与单独点「极速 / 兼容」一致：预设本身也是一种锁定状态，必须落盘，
+                // 否则 IPCC 重载后这套组合会被 CommCenter 冲掉。
+                BandLockPersistenceUtils.shared.saveLock(slotID: slot, activeBands: appliedBands)
+                anySuccess = true
+                nextTitle = mode.title
             }
             return (anySuccess, anySuccess ? "小组件：已切换到 \(nextTitle)" : NSLocalizedString("SettingFailed", comment: ""))
         }

@@ -49,6 +49,9 @@ enum CellularBandsWidgetAction: String, CaseIterable {
     /// 在 4G / 5G 之间来回切换
     case toggleNetworkMode = "CellularBandsToggleNetMode"
 
+    /// 在极速 / 兼容模式之间来回切换
+    case togglePresetMode = "CellularBandsTogglePreset"
+
     /// 小组件库里显示的名称
     var title: String {
         switch self {
@@ -62,6 +65,8 @@ enum CellularBandsWidgetAction: String, CaseIterable {
             return "兼容模式"
         case .toggleNetworkMode:
             return "4G / 5G 切换"
+        case .togglePresetMode:
+            return "极速 / 兼容 切换"
         }
     }
 
@@ -78,6 +83,8 @@ enum CellularBandsWidgetAction: String, CaseIterable {
             return "5G n1 / n78 / n77 · 4G B1 / B3 / B5"
         case .toggleNetworkMode:
             return "点一下在 4G 与 5G 之间切换"
+        case .togglePresetMode:
+            return "点一下在极速与兼容之间切换"
         }
     }
 
@@ -92,6 +99,8 @@ enum CellularBandsWidgetAction: String, CaseIterable {
             return "shield.fill"
         case .toggleNetworkMode:
             return "antenna.radiowaves.left.and.right"
+        case .togglePresetMode:
+            return "arrow.triangle.2.circlepath"
         }
     }
 
@@ -112,7 +121,7 @@ enum CellularBandsWidgetAction: String, CaseIterable {
         switch self {
         case .lteOnly, .nrOnly:
             return "lock.fill"
-        case .toggleNetworkMode:
+        case .toggleNetworkMode, .togglePresetMode:
             return "repeat"
         case .speed, .compatible:
             return nil
@@ -302,6 +311,21 @@ struct CellularBandsToggleNetworkModeWidget: Widget {
         }
         .configurationDisplayName("4G / 5G 切换")
         .description("点一下在 4G 与 5G 之间切换")
+        .supportedFamilies([.accessoryCircular, .systemSmall])
+    }
+}
+
+/// 极速 / 兼容 来回切换
+@available(iOSApplicationExtension 16.0, *)
+struct CellularBandsTogglePresetWidget: Widget {
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: CellularBandsWidgetAction.togglePresetMode.rawValue,
+                            provider: CellularBandsProvider()) { _ in
+            CellularBandsWidgetView(action: .togglePresetMode)
+        }
+        .configurationDisplayName("极速 / 兼容 切换")
+        .description("点一下在极速与兼容模式之间切换")
         .supportedFamilies([.accessoryCircular, .systemSmall])
     }
 }
