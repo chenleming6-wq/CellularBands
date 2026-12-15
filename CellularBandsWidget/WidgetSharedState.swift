@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// 小组件侧读取 App 写入的「当前预设」
 ///
@@ -13,13 +14,23 @@ import Foundation
 ///     会向系统申请扩展自己的数据容器。
 /// TrollStore 安装的扩展没有这些共享区，申请时卡住，小组件就一直停在系统占位图。
 /// 1.1.64 的扩展不碰任何共享区，所以能正常显示。
+/// 1.1.68 起只用 POSIX `open`/`read`，小组件恢复正常渲染。
 ///
-/// 文件由主 App 写在固定路径上；读不到（没有生效的预设，或扩展没有读权限）时返回 nil，
-/// 图标回到默认的循环箭头，不影响其他小组件。
+/// ## 读哪些路径
+/// 扩展是**沙盒进程**，读不到 `/var/mobile/Library/Preferences` 这类全局路径，
+/// 所以 1.1.68 只读那一条时永远返回 nil（图标停在兜底的循环箭头）。
+/// 扩展读**自己的数据容器**是沙盒允许的，容器路径用 libc 的 `getenv("HOME")` 拿——
+/// 这是纯 C 调用，只读进程环境变量，不会向系统申请任何存储区。
+///
+/// 读不到（没有生效的预设 / 路径都不通）时返回 nil，图标回到默认的循环箭头，
+/// 不影响其他小组件。
 enum WidgetSharedState {
 
-    /// 主 App 写入的共享文件（与主 App 侧的 `sharedFilePath` 必须一致）
-    static let sharedFilePath = "/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist"
+    /// 主 App 写入的共享文件名（与主 App 侧的 `containerFileName` 必须一致）
+    static let containerFileName = "com.developlab.cellularbands.widgetstate.plist"
+
+    /// 全局固定路径（扩展沙盒通常读不到，留着兜底）
+    static let sharedFilePath = "/var/mobile/Library/Preferences/" + containerFileName
 
     /// 当前预设的键（与主 App 侧的 `presetKey` 必须一致）
     static let presetKey = "currentPreset"
@@ -30,16 +41,33 @@ enum WidgetSharedState {
         case compatible
     }
 
+    /// 候选读取路径，按顺序尝试
+    ///
+    /// 前两条都在扩展自己的容器里（沙盒允许），最后一条是全局路径。
+    private static var candidatePaths: [String] {
+        var paths: [String] = []
+        if let home = getenv("HOME") {
+            let homePath = String(cString: home)
+            paths.append(homePath + "/Library/Preferences/" + containerFileName)
+            paths.append(homePath + "/" + containerFileName)
+        }
+        paths.append(sharedFilePath)
+        return paths
+    }
+
     /// 读当前预设；读不到时返回 nil
     static func readPreset() -> Preset? {
-        guard let data = fileData(atPath: sharedFilePath),
-              let dict = try? PropertyListSerialization.propertyList(from: data,
-                                                                     options: [],
-                                                                     format: nil) as? [String: Any],
-              let raw = dict[presetKey] as? String else {
-            return nil
+        for path in candidatePaths {
+            guard let data = fileData(atPath: path),
+                  let dict = try? PropertyListSerialization.propertyList(from: data,
+                                                                         options: [],
+                                                                         format: nil) as? [String: Any],
+                  let raw = dict[presetKey] as? String else {
+                continue
+            }
+            return Preset(rawValue: raw)
         }
-        return Preset(rawValue: raw)
+        return nil
     }
 
     /// 用 POSIX 接口读整个文件（不经过任何会触发容器申请的高层 API）

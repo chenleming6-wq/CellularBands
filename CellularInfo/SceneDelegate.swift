@@ -18,6 +18,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window!.rootViewController = AppRootFactory.makeRootViewController()
         window!.makeKeyAndVisible()
 
+        // 启动时把「当前预设」补写给小组件：扩展容器路径在重装 / 重启后可能变，
+        // 不补写的话「极速 / 兼容 切换」的图标会和实际模式不一致。
+        CellularDataController.instance.syncWidgetPresetState()
+
         // 点击小组件启动：优先 widgetURL，其次 NSUserActivity（activityType = widget kind）
         if let url = connectionOptions.urlContexts.first?.url {
             pendingWidgetIdentifier = url.absoluteString
