@@ -56,10 +56,7 @@ class CellularDataController {
     ///
     /// 小组件只有一个图标，双卡时取**卡槽 1 优先**的那个：
     /// 卡槽 1 有预设就用它，没有再看卡槽 2，两个都没有就传 nil（图标回到默认的循环箭头）。
-    ///
-    /// App 启动时也会调一次：小组件扩展的容器路径在重装 / 重启后可能变，
-    /// 启动时补写一遍才能保证图标和实际模式一致。
-    func syncWidgetPresetState() {
+    private func syncWidgetPresetState() {
         let mode = loadPresetChoice(slotID: 1) ?? loadPresetChoice(slotID: 2)
         WidgetSharedState.updatePreset(mode)
     }

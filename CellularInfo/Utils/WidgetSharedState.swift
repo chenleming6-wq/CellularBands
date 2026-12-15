@@ -73,7 +73,7 @@ enum WidgetSharedState {
             return
         }
 
-        // 通道 1：固定绝对路径（扩展沙盒通常读不到，留着兜底）
+        // 通道 1：固定绝对路径
         try? data.write(to: URL(fileURLWithPath: sharedFilePath), options: .atomic)
 
         // 通道 2：小组件扩展自己的数据容器

@@ -7,18 +7,15 @@ import Foundation
 /// 拿不到主 App 的 `BandPresetMode` 和 `WidgetSharedState`，
 /// 所以两边各放一份，**改路径 / 改键名时必须同步**。
 ///
-/// ## ⚠️ 绝对不能做的事：向系统申请自己的数据容器
-/// TrollStore 安装的小组件扩展没有可用的数据容器，只要运行时去申请，
-/// 小组件就再也渲染不出来，只剩系统占位图（灰方块 + 圆点）。已实测四种写法全部如此：
-///   - 1.1.65 `UserDefaults(suiteName: "group.…")`（App Group）
-///   - 1.1.66 / 1.1.67 `FileManager.default.urls(for: .libraryDirectory, …)`
-///   - 1.1.69 `getenv("HOME")` + 读 `$HOME/...`
-/// 1.1.64 与 1.1.68 不碰容器，小组件正常。
+/// ⚠️ 这里**只能用 open / read 直接读文件**，不能用下面任何一种写法：
+///   - `UserDefaults(suiteName:)`（1.1.65）：会向系统申请 App Group 的共享区；
+///   - `FileManager.default.urls(for: .libraryDirectory, ...)`（1.1.66 / 1.1.67）：
+///     会向系统申请扩展自己的数据容器。
+/// TrollStore 安装的扩展没有这些共享区，申请时卡住，小组件就一直停在系统占位图。
+/// 1.1.64 的扩展不碰任何共享区，所以能正常显示。
 ///
-/// ## 现在怎么读
-/// 只用 POSIX `open`/`read` 读一个**全局固定路径**——这是唯一验证过不会让扩展挂掉的读法。
-/// 代价是扩展是沙盒进程，大概率读不到这个路径：读不到就返回 nil，
-/// 图标回落成循环箭头，不影响其他小组件。
+/// 文件由主 App 写在固定路径上；读不到（没有生效的预设，或扩展没有读权限）时返回 nil，
+/// 图标回到默认的循环箭头，不影响其他小组件。
 enum WidgetSharedState {
 
     /// 主 App 写入的共享文件（与主 App 侧的 `sharedFilePath` 必须一致）
