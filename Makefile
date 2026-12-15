@@ -52,8 +52,8 @@ before-package::
 	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex/_CodeSignature
 	@echo -e "\033[32mSigning widget extension with ldid (with entitlements)..."
 	# 小组件要读 App 写入的「当前预设」来切换图标，所以必须带 entitlements 签名：
-	#   - App Group：与主 App 共享状态
-	#   - absolute-path 读写：兜底通道
+	#   absolute-path 读写：读取共享状态文件
+	# ⚠️ 不要加 application-groups：1.1.65 加了之后小组件扩展不再渲染（只剩占位图）。
 	# 以前是 `ldid -S`（无权限），那样签出来的扩展读不到共享状态。
 	@if [ -d "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" ]; then \
 		ldid -SCellularBandsWidget/entitlements.plist "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" || \

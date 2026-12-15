@@ -2,13 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- 与主 App 共享「当前预设」：小组件图标要跟着模式变 -->
-	<!-- ⚠️ group 标识必须与主 App entitlements.plist 里的完全一致 -->
-	<key>com.apple.security.application-groups</key>
-	<array>
-		<string>group.com.developlab.CellularBands</string>
-	</array>
-	<!-- 兜底通道：App Group 没生效时读主 App 写的绝对路径文件 -->
+	<!-- 小组件读取主 App 写入的「当前预设」用的共享文件（图标跟随模式） -->
+	<!-- ⚠️ 不要加 com.apple.security.application-groups：
+	     1.1.65 加了它之后小组件扩展不再渲染（只剩系统占位图）。 -->
 	<key>com.apple.security.exception.files.absolute-path.read-write</key>
 	<array>
 		<string>/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist</string>

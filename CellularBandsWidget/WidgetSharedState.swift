@@ -7,16 +7,21 @@ import Foundation
 /// 拿不到主 App 的 `BandPresetMode` 和 `WidgetSharedState`，
 /// 所以两边各放一份，**改路径 / 改键名时必须同步**。
 ///
-/// 小组件是静态快照：自己不读 Modem，也不读 App 沙盒，
-/// 只能读 App 写好的共享状态。App 每次切换预设后会
-/// `WidgetCenter.reloadTimelines(ofKind:)` 通知这里重新生成时间线。
+/// 小组件是静态快照：自己不读 Modem，只能读 App 写好的共享状态。
+/// App 每次切换预设后会 `WidgetCenter.reloadTimelines(ofKind:)` 通知重新生成时间线。
+///
+/// ## 两条通道（都不依赖 App Group）
+/// 1. 固定绝对路径（扩展的 entitlements 里有这条路径的读写例外）；
+/// 2. 扩展自己的数据容器（App 是 no-sandbox，可以直接往里写；扩展读自己的容器不需要权限）。
+///
+/// ⚠️ 不要用 App Group：1.1.65 给扩展加了 `application-groups` 之后，小组件不再渲染。
 enum WidgetSharedState {
 
-    /// App Group 标识（必须与主 App entitlements 里的一致）
-    static let appGroupID = "group.com.developlab.CellularBands"
+    /// 固定路径的共享文件
+    static let sharedFilePath = "/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist"
 
-    /// 兜底文件的绝对路径
-    static let fallbackPath = "/var/mobile/Library/Preferences/com.developlab.cellularbands.widgetstate.plist"
+    /// 写进扩展自己容器时的文件名（放在容器的 Library/Preferences 下）
+    static let containerFileName = "com.developlab.cellularbands.widgetstate.plist"
 
     /// 当前预设的键
     static let presetKey = "currentPreset"
@@ -29,23 +34,24 @@ enum WidgetSharedState {
 
     /// 读当前预设；两条通道都读不到时返回 nil（图标回到默认的循环箭头）
     static func readPreset() -> Preset? {
-        // 通道 1：App Group
-        if let defaults = UserDefaults(suiteName: appGroupID),
-           let raw = defaults.string(forKey: presetKey),
-           let preset = Preset(rawValue: raw) {
-            return preset
-        }
+        return preset(fromFileAt: sharedFilePath) ?? presetFromOwnContainer()
+    }
 
-        // 通道 2：绝对路径文件
-        let url = URL(fileURLWithPath: fallbackPath)
-        guard let data = try? Data(contentsOf: url),
+    private static func presetFromOwnContainer() -> Preset? {
+        guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return preset(fromFileAt: library.appendingPathComponent("Preferences/" + containerFileName).path)
+    }
+
+    private static func preset(fromFileAt path: String) -> Preset? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
               let dict = try? PropertyListSerialization.propertyList(from: data,
                                                                      options: [],
                                                                      format: nil) as? [String: Any],
-              let raw = dict[presetKey] as? String,
-              let preset = Preset(rawValue: raw) else {
+              let raw = dict[presetKey] as? String else {
             return nil
         }
-        return preset
+        return Preset(rawValue: raw)
     }
 }
