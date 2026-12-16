@@ -89,7 +89,7 @@ enum CellularBandsWidgetAction: String, CaseIterable {
         case .speed:
             return "bolt.fill"
         case .compatible:
-            return "shield.fill"
+            return "checkmark.shield.fill"
         case .toggleNetworkMode:
             return "antenna.radiowaves.left.and.right"
         }
