@@ -95,11 +95,25 @@ jobs:
       #   3) 最后确认 ldid 真的能跑，跑不起来才报错。
       - name: Install ldid
         run: |
-          # 关掉 brew 自动更新/清理，避免卡在 brew update 网络上无响应（曾连续两次卡 10+ 分钟）。
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          export HOMEBREW_NO_ANALYTICS=1
-          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          # 首选：直接从 ProcursusTeam/ldid 官方 release 下载预编译二进制，绕开 brew。
+          # （brew install ldid 近期连续多次卡死 10+ 分钟，等不起。）
           if ! command -v ldid >/dev/null 2>&1; then
+            ARCH="$(uname -m)"
+            ASSET="ldid_macosx_x86_64"
+            [ "$ARCH" = "arm64" ] && ASSET="ldid_macosx_arm64"
+            LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/${ASSET}"
+            echo "downloading $LDID_URL"
+            if curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 -o /tmp/ldid "$LDID_URL"; then
+              chmod +x /tmp/ldid
+              sudo mv /tmp/ldid /usr/local/bin/ldid || mv /tmp/ldid /usr/local/bin/ldid
+            fi
+          fi
+          # 兜底：下载失败才走 brew（关闭自动更新 + 300s 超时保护）。
+          if ! command -v ldid >/dev/null 2>&1; then
+            echo "::warning::direct download failed, falling back to brew"
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            export HOMEBREW_NO_ANALYTICS=1
+            export HOMEBREW_NO_INSTALL_CLEANUP=1
             brew unlink openssl@1.1 >/dev/null 2>&1 || true
             ( brew install ldid >/tmp/brew-ldid.log 2>&1 ) &
             BREW_PID=$!
