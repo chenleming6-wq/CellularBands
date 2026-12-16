@@ -32,7 +32,6 @@ class CellularDataController {
         }
         presetChoiceManager.setString(key: presetChoiceKey(for: slotID), value: value)
         presetChoiceManager.commit()
-        syncWidgetPresetState()
     }
 
     private func loadPresetChoice(slotID: Int) -> BandPresetMode? {
@@ -49,16 +48,6 @@ class CellularDataController {
     private func clearPresetChoice(slotID: Int) {
         presetChoiceManager.remove(key: presetChoiceKey(for: slotID))
         presetChoiceManager.commit()
-        syncWidgetPresetState()
-    }
-
-    /// 把「当前预设」同步给小组件（图标要跟着模式变）
-    ///
-    /// 小组件只有一个图标，双卡时取**卡槽 1 优先**的那个：
-    /// 卡槽 1 有预设就用它，没有再看卡槽 2，两个都没有就传 nil（图标回到默认的循环箭头）。
-    private func syncWidgetPresetState() {
-        let mode = loadPresetChoice(slotID: 1) ?? loadPresetChoice(slotID: 2)
-        WidgetSharedState.updatePreset(mode)
     }
 
     /// 被「仅 4G / 仅 5G」临时关掉的那个制式，关之前的频段快照
@@ -6915,54 +6904,6 @@ class CellularDataController {
         }
 
         return applied
-    }
-
-    /// 「极速 / 兼容 来回切换」时下一个要应用的预设
-    ///
-    /// 优先用 App 内记住的预设（落盘值），这样来回切换严格可预期：极速 → 兼容 → 极速 …
-    /// 没记住时才读 Modem 当前频段反推；连 Modem 也认不出来（频段被手动改过 / 读取失败）
-    /// 时先落到**兼容模式** —— 它保留的频段更多，写进去最不容易把网络写死。
-    @available(iOS 14.0, *)
-    func nextPresetMode(slotID: Int) -> BandPresetMode {
-        if let saved = loadPresetChoice(slotID: slotID) {
-            return saved == .speed ? .compatible : .speed
-        }
-
-        if let inferred = inferPresetModeFromModem(slotID: slotID) {
-            return inferred == .speed ? .compatible : .speed
-        }
-
-        return .compatible
-    }
-
-    /// 从 Modem 当前频段反推正在用的是哪个预设（**只读**，不写 Modem）
-    ///
-    /// 只看 4G：锁定「仅 4G」时 5G 频段会被整个关掉，看 5G 判断不出来。
-    /// - 4G 里出现 B1 / B5 → 兼容模式独有，判为兼容；
-    /// - 4G 只剩 B3 → 判为极速；
-    /// - 其余情况（频段被手动改过 / 读取失败）返回 nil，交给上层取默认值。
-    private func inferPresetModeFromModem(slotID: Int) -> BandPresetMode? {
-        guard let raw = readRawActiveBands(slotID: slotID) else {
-            return nil
-        }
-
-        var lte: Set<Int> = []
-        for (key, values) in raw where BandRadioAccessTechnology.from(key: key) == .LTE {
-            lte = values
-        }
-
-        let visible = lte.intersection(BandPresetConstants.visibleLTEBands)
-        guard !visible.isEmpty else {
-            return nil
-        }
-
-        if visible.contains(1) || visible.contains(5) {
-            return .compatible
-        }
-        if visible == BandPresetMode.speed.lteBands {
-            return .speed
-        }
-        return nil
     }
 
     /// 按网络模式锁定处理「另一个制式」的频段（没选过预设时用）

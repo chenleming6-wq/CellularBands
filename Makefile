@@ -50,11 +50,7 @@ before-package::
 	@echo -e "\033[32mRemoving _CodeSignature folder..."
 	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/_CodeSignature
 	@rm -rf $(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex/_CodeSignature
-	@echo -e "\033[32mSigning widget extension with ldid (no entitlements)..."
-	# ⚠️ 小组件扩展只能用无权限的 `ldid -S` 签名。
-	# 1.1.65 / 1.1.66 给它带 entitlements（先是 App Group，后只剩 absolute-path 例外），
-	# 小组件都不再渲染，只剩系统占位图；1.1.64 无权限签名时正常。
-	# 共享状态因此只走不需要权限的通道（见 WidgetSharedState）。
+	@echo -e "\033[32mSigning widget extension with ldid (ad-hoc)..."
 	@if [ -d "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" ]; then \
 		ldid -S "$(THEOS_STAGING_DIR)/Applications/$(XCODEPROJ_NAME).app/PlugIns/CellularBandsWidgetExtension.appex" || \
 		echo -e "\033[31mWidget extension signing failed, continue anyway.\033[0m"; \
