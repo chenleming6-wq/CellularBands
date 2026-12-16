@@ -107,14 +107,13 @@ enum CellularBandsWidgetAction: String, CaseIterable {
         }
     }
 
-    /// 右下角角标（用来区分「锁定」和「切换」）
+    /// 右下角角标：仅「仅 4G / 仅 5G」保留锁图标。
+    /// 「4G/5G 切换」不再用循环箭头角标，图标更干净。
     var badgeSymbol: String? {
         switch self {
         case .lteOnly, .nrOnly:
             return "lock.fill"
-        case .toggleNetworkMode:
-            return "repeat"
-        case .speed, .compatible:
+        default:
             return nil
         }
     }
@@ -152,6 +151,15 @@ struct CellularBandsWidgetView: View {
 
     let action: CellularBandsWidgetAction
 
+    /// 图标统一用白→浅蓝的竖向渐变 + 轻投影，在蓝色背景上更立体精致
+    private var iconGradient: LinearGradient {
+        LinearGradient(
+            gradient: Gradient(colors: [.white, Color.white.opacity(0.72)]),
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
     var body: some View {
         Group {
             if family == .systemSmall {
@@ -175,7 +183,8 @@ struct CellularBandsWidgetView: View {
             } else if let symbol = action.mainSymbol {
                 Image(systemName: symbol)
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundColor(.primary)
+                    .foregroundStyle(iconGradient)
+                    .shadow(color: .black.opacity(0.18), radius: 1.5, x: 0, y: 1)
             }
 
             if let badge = action.badgeSymbol {
@@ -195,6 +204,8 @@ struct CellularBandsWidgetView: View {
             } else if let symbol = action.mainSymbol {
                 Image(systemName: symbol)
                     .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(iconGradient)
+                    .shadow(color: .black.opacity(0.18), radius: 1.5, x: 0, y: 1)
             }
 
             Text(action.title)
