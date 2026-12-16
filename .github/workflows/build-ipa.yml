@@ -95,10 +95,28 @@ jobs:
       #   3) 最后确认 ldid 真的能跑，跑不起来才报错。
       - name: Install ldid
         run: |
+          # 关掉 brew 自动更新/清理，避免卡在 brew update 网络上无响应（曾连续两次卡 10+ 分钟）。
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_ANALYTICS=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
           if ! command -v ldid >/dev/null 2>&1; then
             brew unlink openssl@1.1 >/dev/null 2>&1 || true
-            brew install ldid || true
-            command -v ldid >/dev/null 2>&1 || brew link --overwrite ldid || true
+            ( brew install ldid >/tmp/brew-ldid.log 2>&1 ) &
+            BREW_PID=$!
+            waited=0
+            while kill -0 "$BREW_PID" 2>/dev/null; do
+              if [ "$waited" -ge 300 ]; then
+                echo "::warning::brew install ldid timed out after 300s, killing"
+                kill -9 "$BREW_PID" 2>/dev/null || true
+                break
+              fi
+              sleep 5
+              waited=$((waited + 5))
+            done
+            if ! command -v ldid >/dev/null 2>&1; then
+              echo "--- brew-ldid.log ---"; tail -20 /tmp/brew-ldid.log || true
+              brew link --overwrite ldid || true
+            fi
           fi
           # ldid 2.1.5 不认 -v：会打印 usage 然后返回 1。
           # 这里只要二进制能被找到就算安装成功，不要用 -v 的退出码判断。
